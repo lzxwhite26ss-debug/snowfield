@@ -355,97 +355,82 @@ export function createLowPolyTwig() {
 }
 
 // ============================================================================
-// 4. CAT PAW (HERO MODEL: higher-poly sculpted fluffy paw + glossy pink pads)
+// 4. CAT PAW (HERO MODEL: fluffy dorsal paw back facing viewer, glossy pink pads underneath facing snow!)
 // ============================================================================
 export function createLowPolyCatPaw() {
   const root = new THREE.Group();
 
-  // Matte fluffy cream-white feline fur + subtle warm cream-biscuit dorsal shading
-  const furMainMat = makeMat(0xf8f4ef, 0.90, true, 0.0);
-  const furTuftMat = makeMat(0xefe8df, 0.92, true, 0.0);
-  const furBackMat = makeMat(0xe5d8c8, 0.90, true, 0.0);
+  // Soft cream-white cat sock toes + delicate warm cream-biscuit dorsal fur + fluffy tufts
+  const furWhiteMat = makeMat(0xfaf8f5, 0.90, true, 0.0);
+  const furCreamMat = makeMat(0xf1e5d8, 0.91, true, 0.0);
+  const furWarmMat = makeMat(0xe2ceba, 0.92, true, 0.0);
+  const furCreaseMat = makeMat(0xdcd4cb, 0.94, true, 0.0);
 
-  // Smooth glossy pink paw pads with subtle moist specular highlight!
+  // Glossy moist sakura-pink pads facing DOWNWARD toward the snow
   const pinkPadMat = new THREE.MeshStandardMaterial({
-    color: 0xf4a0b2,
-    roughness: 0.20,
+    color: 0xf49bb0,
+    roughness: 0.18,
     metalness: 0.04,
-    flatShading: false, // Smooth low-poly shading so specular sheen reads moist & plump
-  });
-  const pinkDeepMat = new THREE.MeshStandardMaterial({
-    color: 0xec8da3,
-    roughness: 0.24,
-    metalness: 0.03,
     flatShading: false,
   });
 
   const rig = new THREE.Group();
 
-  // --- Sculpted furry paw body & wrist ---
-  const palmCore = new THREE.Mesh(new THREE.SphereGeometry(0.76, 12, 9), furMainMat);
-  palmCore.scale.set(1.06, 0.68, 1.02);
-  palmCore.position.set(0, 0.02, 0.10);
+  // --- Sculpted plump dorsal paw dome (warm cream fur tapering softly into white toes) ---
+  const palmCore = new THREE.Mesh(new THREE.SphereGeometry(0.76, 12, 9), furCreamMat);
+  palmCore.scale.set(1.06, 0.64, 0.98);
+  palmCore.position.set(0, 0.04, 0.12);
   rig.add(palmCore);
 
-  // Cozy plump forearm / wrist extending back
-  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.64, 1.05, 10), furMainMat);
-  wrist.rotation.x = Math.PI / 2;
-  wrist.scale.set(1.04, 1.0, 0.76);
-  wrist.position.set(0, 0.12, 0.85);
+  // Soft warm biscuit dorsal patch on upper paw back (like a cozy cream-tabby glove)
+  const dorsalPatch = new THREE.Mesh(new THREE.SphereGeometry(0.60, 10, 8), furWarmMat);
+  dorsalPatch.scale.set(0.98, 0.42, 0.92);
+  dorsalPatch.position.set(0, 0.28, 0.30);
+  rig.add(dorsalPatch);
+
+  // Subtle soft tabby fur stripes across the dorsal back
+  const stripe1 = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 6), furWarmMat);
+  stripe1.scale.set(1.45, 0.22, 0.36);
+  stripe1.position.set(0, 0.41, 0.46);
+  rig.add(stripe1);
+
+  const stripe2 = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), furWarmMat);
+  stripe2.scale.set(1.32, 0.20, 0.32);
+  stripe2.position.set(0, 0.38, 0.78);
+  rig.add(stripe2);
+
+  // Softly rounded, organically tapered fluffy wrist/forearm (no harsh flat cylinder cut)
+  const wrist = new THREE.Mesh(new THREE.SphereGeometry(0.62, 10, 8), furCreamMat);
+  wrist.scale.set(0.96, 0.72, 1.42);
+  wrist.position.set(0, 0.12, 0.86);
   rig.add(wrist);
 
-  // Warm soft fur dorsal patch on the back of the paw
-  const dorsalCap = new THREE.Mesh(new THREE.SphereGeometry(0.68, 10, 8), furBackMat);
-  dorsalCap.scale.set(1.02, 0.45, 1.05);
-  dorsalCap.position.set(0, 0.34, 0.22);
-  rig.add(dorsalCap);
-
-  // --- Fluffy fur silhouette tufts around the paw back, sides & wrist ---
+  // --- Fluffy fur tufts framing the dorsal paw contour & sides ---
   const tuftSpecs = [
-    { pos: [-0.72, 0.14, 0.16], rot: [0.2, 0.3, 1.1], s: [0.24, 0.34, 0.24] },
-    { pos: [ 0.72, 0.14, 0.16], rot: [0.2, -0.3, -1.1], s: [0.24, 0.34, 0.24] },
-    { pos: [-0.62, 0.28, 0.56], rot: [0.5, 0.2, 0.85], s: [0.26, 0.38, 0.26] },
-    { pos: [ 0.62, 0.28, 0.56], rot: [0.5, -0.2, -0.85], s: [0.26, 0.38, 0.26] },
-    { pos: [-0.46, 0.40, 0.88], rot: [0.8, 0.1, 0.55], s: [0.25, 0.40, 0.25] },
-    { pos: [ 0.46, 0.40, 0.88], rot: [0.8, -0.1, -0.55], s: [0.25, 0.40, 0.25] },
-    { pos: [ 0.00, 0.48, 0.62], rot: [0.95, 0.0, 0.0], s: [0.32, 0.42, 0.26] },
-    { pos: [-0.30, 0.42, 0.02], rot: [0.35, 0.1, 0.3], s: [0.24, 0.30, 0.24] },
-    { pos: [ 0.30, 0.42, 0.02], rot: [0.35, -0.1, -0.3], s: [0.24, 0.30, 0.24] },
+    { pos: [-0.74, 0.08, 0.18], rot: [0.2, 0.3, 1.15], s: [0.22, 0.32, 0.22], mat: furWhiteMat },
+    { pos: [ 0.74, 0.08, 0.18], rot: [0.2, -0.3, -1.15], s: [0.22, 0.32, 0.22], mat: furWhiteMat },
+    { pos: [-0.66, 0.18, 0.62], rot: [0.55, 0.2, 0.92], s: [0.24, 0.36, 0.24], mat: furCreamMat },
+    { pos: [ 0.66, 0.18, 0.62], rot: [0.55, -0.2, -0.92], s: [0.24, 0.36, 0.24], mat: furCreamMat },
+    { pos: [-0.48, 0.26, 1.06], rot: [0.85, 0.15, 0.62], s: [0.24, 0.38, 0.24], mat: furCreamMat },
+    { pos: [ 0.48, 0.26, 1.06], rot: [0.85, -0.15, -0.62], s: [0.24, 0.38, 0.24], mat: furCreamMat },
+    { pos: [ 0.00, 0.42, 0.96], rot: [1.05, 0.0, 0.0], s: [0.28, 0.38, 0.24], mat: furWarmMat },
+    { pos: [-0.44, 0.24, -0.18], rot: [0.2, 0.2, 0.45], s: [0.18, 0.24, 0.18], mat: furWhiteMat },
+    { pos: [ 0.44, 0.24, -0.18], rot: [0.2, -0.2, -0.45], s: [0.18, 0.24, 0.18], mat: furWhiteMat },
   ];
   for (const t of tuftSpecs) {
-    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.85, 1.35, 6), furTuftMat);
+    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.85, 1.32, 6), t.mat);
     tuft.position.set(...t.pos);
     tuft.rotation.set(...t.rot);
     tuft.scale.set(...t.s);
     rig.add(tuft);
   }
 
-  // --- Plump heart-rounded glossy pink MAIN METACARPAL PAD (3 fused plump domes) ---
-  const mainTop = new THREE.Mesh(new THREE.SphereGeometry(0.29, 12, 10), pinkPadMat);
-  mainTop.scale.set(1.12, 0.54, 1.02);
-  mainTop.position.set(0.0, -0.35, -0.02);
-  rig.add(mainTop);
-
-  const mainL = new THREE.Mesh(new THREE.SphereGeometry(0.255, 12, 10), pinkDeepMat);
-  mainL.scale.set(1.06, 0.52, 1.04);
-  mainL.position.set(-0.23, -0.35, 0.20);
-  rig.add(mainL);
-
-  const mainR = new THREE.Mesh(new THREE.SphereGeometry(0.255, 12, 10), pinkDeepMat);
-  mainR.scale.set(1.06, 0.52, 1.04);
-  mainR.position.set(0.23, -0.35, 0.20);
-  rig.add(mainR);
-
-  // --- 4 Distinct Furry Toes with Natural Inter-Toe Valleys & Glossy Pink Toe Beans ---
+  // --- 4 Plump Distinct White Furry Toes with Clear Inter-Toe Valleys (pointing forward -Z) ---
   const toeSpecs = [
-    // Outer-left toe (smaller, angled outward)
-    { x: -0.62, z: -0.36, furR: 0.245, padRx: 0.145, padRz: 0.195, rotY: 0.36, yOff: -0.02 },
-    // Inner-left toe (medium-large)
-    { x: -0.24, z: -0.68, furR: 0.268, padRx: 0.162, padRz: 0.220, rotY: 0.12, yOff:  0.01 },
-    // Inner-right toe (largest / plumpest middle toe!)
-    { x:  0.22, z: -0.71, furR: 0.278, padRx: 0.170, padRz: 0.230, rotY: -0.10, yOff: 0.01 },
-    // Outer-right toe (smaller, angled outward)
-    { x:  0.61, z: -0.39, furR: 0.250, padRx: 0.148, padRz: 0.200, rotY: -0.34, yOff: -0.02 },
+    { x: -0.60, z: -0.34, furR: 0.255, padRx: 0.145, padRz: 0.195, rotY: 0.34, yOff: -0.02 },
+    { x: -0.22, z: -0.64, furR: 0.275, padRx: 0.160, padRz: 0.215, rotY: 0.11, yOff:  0.02 },
+    { x:  0.22, z: -0.66, furR: 0.282, padRx: 0.165, padRz: 0.220, rotY: -0.10, yOff: 0.02 },
+    { x:  0.60, z: -0.36, furR: 0.258, padRx: 0.148, padRz: 0.198, rotY: -0.33, yOff: -0.02 },
   ];
 
   for (const toe of toeSpecs) {
@@ -453,38 +438,57 @@ export function createLowPolyCatPaw() {
     toeGroup.position.set(toe.x, toe.yOff, toe.z);
     toeGroup.rotation.y = toe.rotY;
 
-    // Furry toe mound (separated from neighbors so natural inter-toe valleys remain clear)
-    const furMound = new THREE.Mesh(new THREE.SphereGeometry(toe.furR, 10, 8), furMainMat);
-    furMound.scale.set(0.92, 0.86, 1.18);
-    furMound.position.set(0, 0.04, 0.02);
+    // Plump white snow-sock toe mound with cute rounded dorsal knuckle
+    const furMound = new THREE.Mesh(new THREE.SphereGeometry(toe.furR, 11, 8), furWhiteMat);
+    furMound.scale.set(0.90, 0.88, 1.22);
+    furMound.position.set(0, 0.06, 0.0);
     toeGroup.add(furMound);
 
-    // Subtle fluffy toe tip tuft on top edge
-    const toeTuft = new THREE.Mesh(new THREE.ConeGeometry(toe.furR * 0.55, 0.22, 6), furTuftMat);
-    toeTuft.rotation.x = -Math.PI / 2 + 0.35;
-    toeTuft.position.set(0, 0.13, -toe.furR * 0.85);
+    // Subtle fluffy toe tip tuft
+    const toeTuft = new THREE.Mesh(new THREE.ConeGeometry(toe.furR * 0.45, 0.18, 6), furWhiteMat);
+    toeTuft.rotation.x = -Math.PI / 2 + 0.25;
+    toeTuft.position.set(0, 0.12, -toe.furR * 0.90);
     toeGroup.add(toeTuft);
 
-    // Plump, glossy pink toe bean peeking cleanly on the underside
-    const bean = new THREE.Mesh(new THREE.SphereGeometry(1.0, 12, 10), pinkPadMat);
+    // Glossy pink toe bean tucked underneath facing the snow (tiny cute pink hint visible at front rim!)
+    const bean = new THREE.Mesh(new THREE.SphereGeometry(1.0, 10, 8), pinkPadMat);
     bean.scale.set(toe.padRx, 0.125, toe.padRz);
-    bean.position.set(0, -0.18, -0.04);
+    bean.position.set(0, -0.17, -0.07);
     toeGroup.add(bean);
 
     rig.add(toeGroup);
   }
 
-  // Intrinsic XYZ order (Rx * Ry * Rz): Rz(PI) flips pads to +Y, then Rx(+1.30) points pads straight toward +Z camera!
-  rig.rotation.set(1.30, 0.18, Math.PI - 0.20);
-  rig.position.set(0.06, -0.06, 0.0);
+  // Subtle shaded inter-toe crease accents on the dorsal side so the 4 toes stay super clear
+  const creasePositions = [
+    [-0.41, 0.10, -0.44,  0.22],
+    [ 0.00, 0.12, -0.58,  0.00],
+    [ 0.41, 0.10, -0.45, -0.22],
+  ];
+  for (const [cx, cy, cz, ry] of creasePositions) {
+    const crease = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.12, 0.34), furCreaseMat);
+    crease.position.set(cx, cy, cz);
+    crease.rotation.y = ry;
+    rig.add(crease);
+  }
+
+  // Plump glossy pink main pad underneath facing the snow
+  const mainPad = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 8), pinkPadMat);
+  mainPad.scale.set(1.22, 0.42, 1.05);
+  mainPad.position.set(0, -0.28, 0.06);
+  rig.add(mainPad);
+
+  // Dorsal view facing camera (+Z) with 4 toes pointing UP-LEFT toward horizon & pads facing DOWN into snow!
+  rig.rotation.set(0.92, -0.18, 0.22);
+  rig.position.set(0.06, -0.08, 0.0);
   root.add(rig);
 
   root.userData = {
     rig,
-    baseRot: new THREE.Euler(1.30, 0.18, Math.PI - 0.20),
-    basePos: new THREE.Vector3(0.06, -0.06, 0.0),
-    anchorX: 0.04,
-    anchorY: 0.04,
+    baseRot: new THREE.Euler(0.92, -0.18, 0.22),
+    basePos: new THREE.Vector3(0.06, -0.08, 0.0),
+    anchorX: 0.06,
+    anchorY: 0.06,
     baseSize: 138,
     hasTapBounce: true,
   };
@@ -492,62 +496,58 @@ export function createLowPolyCatPaw() {
 }
 
 // ============================================================================
-// 5. DOG PAW (Sturdy warm brown canine paw + darker leather pads + tiny claws)
+// 5. DOG PAW (Sturdy brown dorsal paw back + 4 distinct toes + visible blunt claws, pads facing snow!)
 // ============================================================================
 export function createLowPolyDogPaw() {
   const root = new THREE.Group();
-  const furBrownMat = makeMat(0x9b6b45, 0.88);
-  const furTanMat = makeMat(0xc3946c, 0.90);
-  const padDarkMat = makeMat(0x4b3629, 0.58, false, 0.02);
-  const clawMat = makeMat(0xdcd1c1, 0.65);
+  const furBrownMat = makeMat(0x9a6943, 0.88);
+  const furDarkMat = makeMat(0x764c2e, 0.90);
+  const furTanMat = makeMat(0xc89a6f, 0.90);
+  const padDarkMat = makeMat(0x463226, 0.62, false, 0.02);
+  const clawMat = makeMat(0xe4d9c9, 0.62);
+  const clawBaseMat = makeMat(0x5c4230, 0.78);
 
   const rig = new THREE.Group();
 
-  // Sturdy broader canine palm & forearm
-  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.84, 10, 8), furBrownMat);
-  palm.scale.set(1.12, 0.68, 1.04);
-  palm.position.set(0, 0.02, 0.10);
+  // Sturdy broad chestnut-brown dorsal canine paw
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.84, 11, 8), furBrownMat);
+  palm.scale.set(1.12, 0.66, 1.02);
+  palm.position.set(0, 0.04, 0.12);
   rig.add(palm);
 
-  const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.64, 0.72, 1.05, 8), furBrownMat);
-  wrist.rotation.x = Math.PI / 2;
-  wrist.scale.set(1.06, 1.0, 0.78);
-  wrist.position.set(0, 0.14, 0.88);
+  // Deeper rich brown saddle patch on the dorsal paw back
+  const dorsalSaddle = new THREE.Mesh(new THREE.SphereGeometry(0.66, 9, 7), furDarkMat);
+  dorsalSaddle.scale.set(1.04, 0.40, 0.96);
+  dorsalSaddle.position.set(0, 0.30, 0.28);
+  rig.add(dorsalSaddle);
+
+  // Softly tapered sturdy brown forearm/wrist (rounded, no harsh flat cut)
+  const wrist = new THREE.Mesh(new THREE.SphereGeometry(0.68, 9, 7), furBrownMat);
+  wrist.scale.set(1.02, 0.74, 1.42);
+  wrist.position.set(0, 0.14, 0.90);
   rig.add(wrist);
 
-  // Tan fuzzy trim around paw sides
-  const sideL = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.42, 6), furTanMat);
-  sideL.position.set(-0.82, 0.12, 0.24);
-  sideL.rotation.set(0.3, 0.2, 1.15);
-  rig.add(sideL);
+  // Tan fluffy side feathering
+  const sideTufts = [
+    { pos: [-0.84, 0.10, 0.24], rot: [0.3, 0.2, 1.15], s: [0.24, 0.40, 0.24] },
+    { pos: [ 0.84, 0.10, 0.24], rot: [0.3, -0.2, -1.15], s: [0.24, 0.40, 0.24] },
+    { pos: [-0.68, 0.20, 0.76], rot: [0.6, 0.15, 0.85], s: [0.25, 0.42, 0.25] },
+    { pos: [ 0.68, 0.20, 0.76], rot: [0.6, -0.15, -0.85], s: [0.25, 0.42, 0.25] },
+  ];
+  for (const t of sideTufts) {
+    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.85, 1.25, 6), furTanMat);
+    tuft.position.set(...t.pos);
+    tuft.rotation.set(...t.rot);
+    tuft.scale.set(...t.s);
+    rig.add(tuft);
+  }
 
-  const sideR = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.42, 6), furTanMat);
-  sideR.position.set(0.82, 0.12, 0.24);
-  sideR.rotation.set(0.3, -0.2, -1.15);
-  rig.add(sideR);
-
-  // Broad dark leather main pad
-  const mainTop = new THREE.Mesh(new THREE.SphereGeometry(0.33, 10, 8), padDarkMat);
-  mainTop.scale.set(1.14, 0.52, 1.08);
-  mainTop.position.set(0, -0.37, -0.02);
-  rig.add(mainTop);
-
-  const mainL = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), padDarkMat);
-  mainL.scale.set(1.08, 0.50, 1.05);
-  mainL.position.set(-0.27, -0.37, 0.22);
-  rig.add(mainL);
-
-  const mainR = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), padDarkMat);
-  mainR.scale.set(1.08, 0.50, 1.05);
-  mainR.position.set(0.27, -0.37, 0.22);
-  rig.add(mainR);
-
-  // 4 bold wide canine toes + blunt claw tips
+  // 4 Bold Wide Canine Toes with Light-Tan Tips & Clearly Visible Dorsal Blunt Claws!
   const dogToes = [
-    { x: -0.68, z: -0.34, rotY: 0.34, s: 0.96 },
-    { x: -0.25, z: -0.72, rotY: 0.10, s: 1.06 },
-    { x:  0.25, z: -0.72, rotY: -0.10, s: 1.06 },
-    { x:  0.68, z: -0.34, rotY: -0.34, s: 0.96 },
+    { x: -0.66, z: -0.32, rotY: 0.34, s: 0.96 },
+    { x: -0.24, z: -0.68, rotY: 0.10, s: 1.06 },
+    { x:  0.24, z: -0.68, rotY: -0.10, s: 1.06 },
+    { x:  0.66, z: -0.32, rotY: -0.34, s: 0.96 },
   ];
   for (const t of dogToes) {
     const g = new THREE.Group();
@@ -555,33 +555,66 @@ export function createLowPolyDogPaw() {
     g.rotation.y = t.rotY;
 
     const fur = new THREE.Mesh(new THREE.SphereGeometry(0.285 * t.s, 9, 7), furBrownMat);
-    fur.scale.set(0.95, 0.85, 1.24);
-    fur.position.set(0, 0.04, 0.02);
+    fur.scale.set(0.94, 0.86, 1.24);
+    fur.position.set(0, 0.06, 0.0);
     g.add(fur);
 
-    const pad = new THREE.Mesh(new THREE.SphereGeometry(1.0, 10, 8), padDarkMat);
-    pad.scale.set(0.18 * t.s, 0.14, 0.25 * t.s);
-    pad.position.set(0, -0.19, -0.02);
-    g.add(pad);
+    // Warm tan toe tip cap
+    const tanCap = new THREE.Mesh(new THREE.SphereGeometry(0.21 * t.s, 8, 6), furTanMat);
+    tanCap.scale.set(0.92, 0.78, 1.0);
+    tanCap.position.set(0, 0.04, -0.16 * t.s);
+    g.add(tanCap);
 
-    const claw = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.24, 5), clawMat);
-    claw.rotation.x = -Math.PI / 2 - 0.15;
-    claw.position.set(0, -0.05, -0.36 * t.s);
-    g.add(claw);
+    // Distinct visible canine claw extending forward from the dorsal toe tip!
+    const clawBase = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.082, 0.12, 5), clawBaseMat);
+    clawBase.rotation.x = Math.PI / 2 - 0.18;
+    clawBase.position.set(0, 0.01, -0.33 * t.s);
+    g.add(clawBase);
+
+    const clawTip = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.24, 5), clawMat);
+    clawTip.rotation.x = -Math.PI / 2 + 0.22;
+    clawTip.position.set(0, -0.02, -0.46 * t.s);
+    g.add(clawTip);
+
+    // Dark leather pad underneath facing snow
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(1.0, 8, 6), padDarkMat);
+    pad.scale.set(0.18 * t.s, 0.13, 0.24 * t.s);
+    pad.position.set(0, -0.18, -0.02);
+    g.add(pad);
 
     rig.add(g);
   }
 
-  rig.rotation.set(1.28, 0.18, Math.PI - 0.20);
-  rig.position.set(0.06, -0.06, 0.0);
+  // Inter-toe dorsal shadow valleys
+  const dogCreases = [
+    [-0.45, 0.12, -0.44,  0.22],
+    [ 0.00, 0.14, -0.60,  0.00],
+    [ 0.45, 0.12, -0.44, -0.22],
+  ];
+  for (const [cx, cy, cz, ry] of dogCreases) {
+    const crease = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.14, 0.36), furDarkMat);
+    crease.position.set(cx, cy, cz);
+    crease.rotation.y = ry;
+    rig.add(crease);
+  }
+
+  // Broad dark leather main pad facing downward toward the snow
+  const mainPad = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), padDarkMat);
+  mainPad.scale.set(1.20, 0.42, 1.08);
+  mainPad.position.set(0, -0.30, 0.06);
+  rig.add(mainPad);
+
+  // Dorsal view facing camera (+Z), 4 toes & claws pointing UP-LEFT, pads facing DOWN into snow!
+  rig.rotation.set(0.90, -0.18, 0.22);
+  rig.position.set(0.06, -0.08, 0.0);
   root.add(rig);
 
   root.userData = {
     rig,
-    baseRot: new THREE.Euler(1.28, 0.18, Math.PI - 0.20),
-    basePos: new THREE.Vector3(0.06, -0.06, 0.0),
-    anchorX: 0.04,
-    anchorY: 0.04,
+    baseRot: new THREE.Euler(0.90, -0.18, 0.22),
+    basePos: new THREE.Vector3(0.06, -0.08, 0.0),
+    anchorX: 0.06,
+    anchorY: 0.06,
     baseSize: 152,
     hasTapBounce: true,
   };
@@ -1129,109 +1162,387 @@ export class ToolCursorRenderer {
 }
 
 // ============================================================================
-// EXTRUDED COOKIE-CUTTER SNOW SCULPTURES (Snow Pigeon & Snow Dinosaur)
+// SNOW-CLIP MOLDED 3D SCULPTURES (Plump packed-snow Pigeon & Dino + Clip Animation)
 // ============================================================================
-function buildPigeonSilhouetteShape() {
-  // Iconic cozy perched pigeon silhouette (cookie-cutter flat extruded snow block)
-  const s = new THREE.Shape();
-  s.moveTo(-0.34, 0.0);
-  // Plump chest curving up to head
-  s.quadraticCurveTo(-0.50, 0.24, -0.34, 0.56);
-  s.quadraticCurveTo(-0.46, 0.72, -0.44, 0.88);
-  // Little beak pointing left
-  s.lineTo(-0.66, 0.84);
-  s.lineTo(-0.46, 0.98);
-  // Rounded crown of head
-  s.quadraticCurveTo(-0.36, 1.16, -0.14, 1.06);
-  // Soft curve down neck & back
-  s.quadraticCurveTo(-0.02, 0.94, 0.04, 0.74);
-  s.quadraticCurveTo(0.32, 0.68, 0.54, 0.44);
-  // Sweeping tail feather tip
-  s.lineTo(0.84, 0.24);
-  s.lineTo(0.68, 0.08);
-  s.quadraticCurveTo(0.46, 0.14, 0.34, 0.0);
-  // Base resting solidly on snow
-  s.lineTo(-0.34, 0.0);
-  return s;
-}
+const PACKED_SNOW_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vViewDir;
 
-function buildDinoSilhouetteShape() {
-  // Iconic adorable standing brontosaurus/dino silhouette (cookie-cutter snow block)
-  const s = new THREE.Shape();
-  // Front leg base
-  s.moveTo(-0.42, 0.0);
-  s.lineTo(-0.42, 0.42);
-  // Chest & long graceful upright neck
-  s.quadraticCurveTo(-0.56, 0.72, -0.62, 1.06);
-  // Snout facing left
-  s.lineTo(-0.88, 1.04);
-  s.quadraticCurveTo(-0.96, 1.16, -0.84, 1.26);
-  // Rounded crown of head
-  s.quadraticCurveTo(-0.62, 1.34, -0.46, 1.20);
-  // Down back of neck into cute plump back arch
-  s.quadraticCurveTo(-0.38, 0.90, -0.24, 0.72);
-  s.quadraticCurveTo(0.06, 0.86, 0.38, 0.64);
-  // Sweeping tail tapering to cute tip
-  s.quadraticCurveTo(0.66, 0.48, 0.98, 0.20);
-  s.lineTo(0.92, 0.12);
-  s.quadraticCurveTo(0.62, 0.22, 0.44, 0.24);
-  // Back leg
-  s.lineTo(0.44, 0.0);
-  s.lineTo(0.18, 0.0);
-  s.lineTo(0.18, 0.24);
-  // Belly arch between legs
-  s.quadraticCurveTo(-0.02, 0.28, -0.16, 0.24);
-  s.lineTo(-0.16, 0.0);
-  s.lineTo(-0.42, 0.0);
-  return s;
+  void main() {
+    vLocalPos = position;
+    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    vWorldPos = worldPos.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vViewDir = normalize(cameraPosition - worldPos.xyz);
+    gl_Position = projectionMatrix * viewMatrix * worldPos;
+  }
+`;
+
+const PACKED_SNOW_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vViewDir;
+
+  float hash31(vec3 p) {
+    p = fract(p * vec3(443.897, 441.423, 437.195));
+    p += dot(p, p.yzx + 19.19);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  void main() {
+    // Low-poly crisp faceted normal per triangle so it feels like molded low-poly snow, not slick plastic
+    vec3 faceN = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+    // Blend 72% faceted + 28% smooth so curves read soft like pressed snow while keeping low-poly charm
+    vec3 N = normalize(mix(normalize(vWorldNormal), faceN, 0.68));
+    vec3 V = normalize(vViewDir);
+
+    // Winter morning directional sun from upper-left-front
+    vec3 L = normalize(vec3(-0.56, 0.76, 0.44));
+    float ndotl = dot(N, L);
+    float diffuse = smoothstep(-0.35, 0.95, ndotl);
+
+    // Sky/ground hemisphere bounce + soft subsurface snow scattering on rounded silhouettes
+    float skyBounce = N.y * 0.5 + 0.5;
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.1);
+
+    // Packed snow palette matching Snowfield (#E6EAF1 -> bright sunlit snow & soft cool blue-gray shadow)
+    vec3 snowLit    = vec3(0.958, 0.972, 0.992); // Luminous powdery snow white
+    vec3 snowMid    = vec3(0.875, 0.902, 0.942); // Soft winter snow midtone
+    vec3 snowShadow = vec3(0.706, 0.773, 0.855); // Cool blue-gray crevice shadow
+
+    vec3 col = mix(snowShadow, snowMid, clamp(skyBounce * 0.65 + diffuse * 0.45, 0.0, 1.0));
+    col = mix(col, snowLit, clamp(diffuse * 0.78 + skyBounce * 0.22, 0.0, 1.0));
+
+    // Soft powdery subsurface rim light (kills any plastic/injection-molded sheen!)
+    col = mix(col, vec3(0.985, 0.992, 1.0), fresnel * (0.28 + 0.25 * diffuse));
+
+    // Subtle ground contact ambient occlusion where sculpture rests in snow
+    float baseAO = 1.0 - smoothstep(0.0, 0.22, max(vWorldPos.y, 0.0));
+    col = mix(col, vec3(0.68, 0.75, 0.84), baseAO * 0.22);
+
+    // World-space crystalline snow grain + tiny pure-white sparkling ice crystals
+    vec3 grainCell1 = floor(vWorldPos * 26.0);
+    vec3 grainCell2 = floor(vWorldPos * 52.0);
+    float g1 = hash31(grainCell1) - 0.5;
+    float g2 = hash31(grainCell2 + 13.7) - 0.5;
+    col += (g1 * 0.042 + g2 * 0.024) * vec3(0.92, 0.95, 1.0);
+
+    float glint = step(0.976, hash31(grainCell1 + 41.2));
+    col = mix(col, vec3(1.0), glint * (0.45 + 0.45 * diffuse));
+
+    // Subtle powdery snow-clip seam texture down the center press line (z ~ 0)
+    float seam = 1.0 - smoothstep(0.0, 0.032, abs(vLocalPos.z));
+    col += seam * (g1 * 0.035 + 0.014);
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+function createPackedSnowMaterial() {
+  return new THREE.ShaderMaterial({
+    vertexShader: PACKED_SNOW_VERTEX_SHADER,
+    fragmentShader: PACKED_SNOW_FRAGMENT_SHADER,
+  });
 }
 
 /**
- * Manages flat-extruded cookie-cutter snow sculptures placed on the snowfield.
- * Automatically scales in true 3D perspective and shares winter morning lighting.
+ * Adds a subtle organic snow-press jitter to low-poly geometry vertices so
+ * molded snow creatures look authentically compacted from real snow, never slick plastic.
+ */
+function softenSnowGeo(geo, amount = 0.016) {
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const h = Math.sin(x * 19.7 + y * 27.3 + z * 31.1) * 43758.5453;
+    const n = (h - Math.floor(h) - 0.5) * 2.0;
+    const len = Math.hypot(x, y, z) || 1;
+    pos.setXYZ(i, x + (x / len) * n * amount, y + (y / len) * n * amount, z + (z / len) * n * amount);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a plump, chubby low-poly packed-snow Pigeon that looks pressed out of a snow clip!
+ */
+function createMoldedSnowPigeon(snowMat) {
+  const group = new THREE.Group();
+
+  // Chubby rounded snow belly/body sitting stably on snow (inspired by snowball-clip birds!)
+  const bodyGeo = softenSnowGeo(new THREE.SphereGeometry(0.45, 11, 8), 0.018);
+  const body = new THREE.Mesh(bodyGeo, snowMat);
+  body.scale.set(1.18, 0.86, 0.94);
+  body.position.set(0.05, 0.34, 0);
+  group.add(body);
+
+  // Plump rounded chest smoothly joining head
+  const chestGeo = softenSnowGeo(new THREE.SphereGeometry(0.32, 10, 7), 0.014);
+  const chest = new THREE.Mesh(chestGeo, snowMat);
+  chest.scale.set(0.95, 1.04, 0.92);
+  chest.position.set(-0.24, 0.44, 0);
+  group.add(chest);
+
+  // Cute round molded snow head
+  const headGeo = softenSnowGeo(new THREE.SphereGeometry(0.28, 10, 8), 0.012);
+  const head = new THREE.Mesh(headGeo, snowMat);
+  head.scale.set(1.02, 0.98, 0.96);
+  head.position.set(-0.28, 0.78, 0);
+  group.add(head);
+
+  // Softly blunted snow-molded beak pointing left
+  const beakGeo = new THREE.ConeGeometry(0.095, 0.22, 6);
+  beakGeo.rotateZ(Math.PI / 2 + 0.14);
+  const beak = new THREE.Mesh(beakGeo, snowMat);
+  beak.position.set(-0.58, 0.76, 0);
+  group.add(beak);
+
+  // Adorable embossed molded snow eye bumps (just like snowball-clip birds!)
+  const eyeGeo = new THREE.SphereGeometry(0.052, 7, 5);
+  const eyeL = new THREE.Mesh(eyeGeo, snowMat);
+  eyeL.position.set(-0.44, 0.84, 0.18);
+  group.add(eyeL);
+  const eyeR = eyeL.clone();
+  eyeR.position.z = -0.18;
+  group.add(eyeR);
+
+  // Soft sculpted folded snow wings hugging both flanks
+  const wingGeo = softenSnowGeo(new THREE.SphereGeometry(0.28, 9, 6), 0.012);
+  const wingL = new THREE.Mesh(wingGeo, snowMat);
+  wingL.scale.set(1.26, 0.64, 0.44);
+  wingL.position.set(0.10, 0.39, 0.36);
+  wingL.rotation.set(0.12, -0.18, -0.22);
+  group.add(wingL);
+
+  const wingR = wingL.clone();
+  wingR.position.z = -0.36;
+  wingR.rotation.set(-0.12, 0.18, -0.22);
+  group.add(wingR);
+
+  // Plump upturned molded snow tail
+  const tailGeo = softenSnowGeo(new THREE.ConeGeometry(0.22, 0.46, 7), 0.014);
+  tailGeo.rotateZ(-Math.PI / 2 + 0.32);
+  const tail = new THREE.Mesh(tailGeo, snowMat);
+  tail.scale.set(1.0, 0.72, 0.92);
+  tail.position.set(0.62, 0.36, 0);
+  group.add(tail);
+
+  return group;
+}
+
+/**
+ * Builds a plump, adorable low-poly packed-snow Dinosaur pressed from a snow clip!
+ */
+function createMoldedSnowDino(snowMat) {
+  const group = new THREE.Group();
+
+  // Chunky plump packed-snow torso
+  const torsoGeo = softenSnowGeo(new THREE.SphereGeometry(0.42, 11, 8), 0.018);
+  const torso = new THREE.Mesh(torsoGeo, snowMat);
+  torso.scale.set(1.26, 0.84, 0.88);
+  torso.position.set(0.04, 0.46, 0);
+  group.add(torso);
+
+  // 4 sturdy chunky rounded snow legs planted firmly into the snow
+  const legGeo = softenSnowGeo(new THREE.CylinderGeometry(0.12, 0.145, 0.36, 7), 0.010);
+  const legPositions = [
+    [-0.24, 0.17,  0.17],
+    [-0.24, 0.17, -0.17],
+    [ 0.28, 0.17,  0.17],
+    [ 0.28, 0.17, -0.17],
+  ];
+  for (const [lx, ly, lz] of legPositions) {
+    const leg = new THREE.Mesh(legGeo, snowMat);
+    leg.position.set(lx, ly, lz);
+    group.add(leg);
+  }
+
+  // Thick curved packed-snow neck
+  const neckGeo = softenSnowGeo(new THREE.CylinderGeometry(0.155, 0.24, 0.58, 8), 0.014);
+  const neck = new THREE.Mesh(neckGeo, snowMat);
+  neck.position.set(-0.38, 0.82, 0);
+  neck.rotation.z = 0.26;
+  group.add(neck);
+
+  // Plump friendly rounded snow dino head + snout + cute eye bumps
+  const headGeo = softenSnowGeo(new THREE.SphereGeometry(0.22, 10, 7), 0.012);
+  const head = new THREE.Mesh(headGeo, snowMat);
+  head.scale.set(1.25, 0.92, 0.92);
+  head.position.set(-0.56, 1.09, 0);
+  group.add(head);
+
+  const snoutGeo = softenSnowGeo(new THREE.SphereGeometry(0.15, 8, 6), 0.010);
+  const snout = new THREE.Mesh(snoutGeo, snowMat);
+  snout.scale.set(1.15, 0.82, 0.86);
+  snout.position.set(-0.78, 1.05, 0);
+  group.add(snout);
+
+  const eyeGeo = new THREE.SphereGeometry(0.045, 7, 5);
+  const eyeL = new THREE.Mesh(eyeGeo, snowMat);
+  eyeL.position.set(-0.62, 1.15, 0.16);
+  group.add(eyeL);
+  const eyeR = eyeL.clone();
+  eyeR.position.z = -0.16;
+  group.add(eyeR);
+
+  // Plump sweeping snow tail
+  const tailGeo = softenSnowGeo(new THREE.ConeGeometry(0.24, 0.78, 8), 0.015);
+  tailGeo.rotateZ(-Math.PI / 2 - 0.14);
+  const tail = new THREE.Mesh(tailGeo, snowMat);
+  tail.scale.set(1.0, 0.86, 0.86);
+  tail.position.set(0.72, 0.36, 0);
+  group.add(tail);
+
+  // Cute row of softly molded rounded snow dorsal bumps down neck, back & tail
+  const bumpGeo = new THREE.SphereGeometry(0.082, 7, 5);
+  const bumpPositions = [
+    [-0.36, 1.00],
+    [-0.24, 0.82],
+    [-0.02, 0.79],
+    [ 0.24, 0.74],
+    [ 0.50, 0.58],
+  ];
+  for (const [bx, by] of bumpPositions) {
+    const bump = new THREE.Mesh(bumpGeo, snowMat);
+    bump.scale.set(1.0, 1.12, 0.72);
+    bump.position.set(bx, by, 0);
+    group.add(bump);
+  }
+
+  return group;
+}
+
+/**
+ * Builds an animated two-half hinged scissor Snow Clip (雪夹子) inspired by real
+ * snowball makers: two molded outer half-shells + scissor handles pivoting at a pin!
+ */
+function createSnowClipRig(type) {
+  const isDino = type === 'snowDino';
+  const shellColor = isDino ? 0x628ea8 : 0x7398c2; // Soft winter blue-gray / teal-blue clip
+  const innerColor = isDino ? 0x4b738c : 0x577ba4;
+  const pinColor = 0xe8eff8;
+
+  const outerMat = new THREE.MeshStandardMaterial({
+    color: shellColor,
+    roughness: 0.38,
+    metalness: 0.04,
+    flatShading: true,
+    transparent: true,
+    opacity: 1.0,
+    side: THREE.FrontSide,
+  });
+
+  const innerMat = new THREE.MeshStandardMaterial({
+    color: innerColor,
+    roughness: 0.52,
+    metalness: 0.02,
+    flatShading: true,
+    transparent: true,
+    opacity: 1.0,
+    side: THREE.BackSide,
+  });
+
+  const pinMat = new THREE.MeshStandardMaterial({
+    color: pinColor,
+    roughness: 0.45,
+    flatShading: true,
+    transparent: true,
+    opacity: 1.0,
+  });
+
+  const root = new THREE.Group();
+  const pivotX = 0.86;
+  const pivotY = 0.50;
+
+  // Helper to build one hinged half-arm (handle + cupped half-shell mold cavity)
+  const buildHalf = (sideSign) => {
+    // Pivot sits at (pivotX, pivotY, 0); rotating around Y swings the shell open/shut!
+    const arm = new THREE.Group();
+    arm.position.set(pivotX, pivotY, 0);
+
+    // Molded half-shell dome (hemisphere cupped around the snow creature!)
+    const shellRadius = isDino ? 0.66 : 0.56;
+    const phiStart = sideSign > 0 ? 0 : Math.PI;
+    const shellGeo = new THREE.SphereGeometry(shellRadius, 10, 8, phiStart, Math.PI, 0, Math.PI);
+
+    const outerShell = new THREE.Mesh(shellGeo, outerMat);
+    const innerShell = new THREE.Mesh(shellGeo, innerMat);
+
+    const shellGroup = new THREE.Group();
+    shellGroup.add(outerShell, innerShell);
+    shellGroup.scale.set(isDino ? 1.24 : 1.18, isDino ? 1.14 : 0.96, 0.96);
+    shellGroup.position.set(-pivotX, isDino ? 0.08 : -0.02, sideSign * 0.02);
+    arm.add(shellGroup);
+
+    // Upper head dome lobe on the clip shell so it looks shaped like a pigeon/dino mold
+    const headShellGeo = new THREE.SphereGeometry(isDino ? 0.32 : 0.34, 9, 7, phiStart, Math.PI, 0, Math.PI);
+    const headShellOut = new THREE.Mesh(headShellGeo, outerMat);
+    const headShellIn = new THREE.Mesh(headShellGeo, innerMat);
+    const headShell = new THREE.Group();
+    headShell.add(headShellOut, headShellIn);
+    headShell.position.set(
+      -pivotX + (isDino ? -0.46 : -0.28),
+      isDino ? 0.56 : 0.34,
+      sideSign * 0.02
+    );
+    arm.add(headShell);
+
+    // Scissor-style connecting bar from mold shell to hinge pivot
+    const neckBar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.10), outerMat);
+    neckBar.position.set(-0.24, 0.0, sideSign * 0.08);
+    arm.add(neckBar);
+
+    // Curved ribbed scissor handle extending back past the pivot (+X)
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.16, 0.10), outerMat);
+    handle.position.set(0.56, 0.04, -sideSign * 0.16);
+    handle.rotation.y = sideSign * 0.20;
+    arm.add(handle);
+
+    // Handle grip end tab
+    const gripEnd = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.14), outerMat);
+    gripEnd.position.set(1.12, 0.04, -sideSign * 0.26);
+    arm.add(gripEnd);
+
+    return arm;
+  };
+
+  const frontHalf = buildHalf(1);  // +Z half-shell
+  const backHalf = buildHalf(-1);  // -Z half-shell
+  root.add(frontHalf, backHalf);
+
+  // Central hinge pivot pin
+  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.34, 7), pinMat);
+  pin.position.set(pivotX, pivotY, 0);
+  root.add(pin);
+
+  return {
+    root,
+    frontHalf,
+    backHalf,
+    materials: [outerMat, innerMat, pinMat],
+  };
+}
+
+/**
+ * Manages plump snow-clip molded 3D Pigeon & Dino sculptures with animated
+ * scissor snow-clip clamping transitions and snow-powder puff particles.
  */
 export class SnowSculptureManager {
   constructor(scene) {
     this.scene = scene;
     this.sculptures = [];
+    this.activeClips = [];
 
-    // Shared geometries & snow-block materials for crisp 60fps performance
-    const extrudeSettings = {
-      depth: 0.28,
-      bevelEnabled: true,
-      bevelThickness: 0.038,
-      bevelSize: 0.032,
-      bevelSegments: 1,
-      curveSegments: 6, // Crisp low-poly silhouette facets!
-    };
-
-    this.pigeonGeo = new THREE.ExtrudeGeometry(buildPigeonSilhouetteShape(), extrudeSettings);
-    this.pigeonGeo.translate(0, 0, -extrudeSettings.depth * 0.5);
-
-    this.dinoGeo = new THREE.ExtrudeGeometry(buildDinoSilhouetteShape(), extrudeSettings);
-    this.dinoGeo.translate(0, 0, -extrudeSettings.depth * 0.5);
-
-    // Bright gray-white snowy front/back faces + cool blue-gray shaded extrusion side walls
-    this.frontSnowMat = new THREE.MeshStandardMaterial({
-      color: 0xf4f7fb,
-      emissive: 0x2c3442,
-      emissiveIntensity: 0.35,
-      roughness: 0.92,
-      metalness: 0.0,
-      flatShading: true,
-    });
-    this.sideSnowMat = new THREE.MeshStandardMaterial({
-      color: 0xb9c9de,
-      emissive: 0x1c2533,
-      emissiveIntensity: 0.22,
-      roughness: 0.95,
-      metalness: 0.0,
-      flatShading: true,
-    });
-    this.sculptureMaterials = [this.frontSnowMat, this.sideSnowMat];
+    this.packedSnowMat = createPackedSnowMaterial();
 
     // Soft blue-gray ground contact shadow offset bottom-right
-    this.shadowGeo = new THREE.CircleGeometry(0.62, 14);
+    this.shadowGeo = new THREE.CircleGeometry(0.58, 16);
     this.shadowGeo.rotateX(-Math.PI / 2);
     this.shadowMat = new THREE.MeshBasicMaterial({
       color: 0x8ea3be,
@@ -1239,39 +1550,218 @@ export class SnowSculptureManager {
       opacity: 0.26,
       depthWrite: false,
     });
+
+    // Shared tiny cube geometry for crisp pixelated snow-powder puffs during clamping
+    this.puffGeo = new THREE.BoxGeometry(0.075, 0.075, 0.075);
   }
 
   /**
-   * Places an extruded silhouette snow sculpture ('snowPigeon' | 'snowDino') at world (x, z).
+   * Starts a hinged snow-clip clamping animation at world (x, z) that squeezes
+   * snow into a plump 3D Snow Pigeon or Snow Dino and opens to reveal it!
    */
-  placeSculpture(type, worldX, worldZ) {
+  placeSculpture(type, worldX, worldZ, onClampImpact) {
     const group = new THREE.Group();
-    const geo = type === 'snowDino' ? this.dinoGeo : this.pigeonGeo;
-    const scale = type === 'snowDino' ? 1.02 : 0.96;
+    group.position.set(worldX, 0, worldZ);
+    // Slight natural angle so front & side volume read gracefully
+    group.rotation.y = -0.22;
 
-    const mesh = new THREE.Mesh(geo, this.sculptureMaterials);
-    mesh.scale.setScalar(scale);
-    // Slight angled turn so the cookie-cutter extruded side thickness & blue-gray shadow face show clearly
-    mesh.rotation.y = -0.26;
-    mesh.position.y = 0.02;
-    mesh.renderOrder = 4;
-    group.add(mesh);
+    // 1. Plump packed-snow sculpture (starts hidden inside clip until clamp closes!)
+    const creature =
+      type === 'snowDino'
+        ? createMoldedSnowDino(this.packedSnowMat)
+        : createMoldedSnowPigeon(this.packedSnowMat);
+    const baseScale = type === 'snowDino' ? 0.94 : 0.96;
+    creature.scale.setScalar(baseScale);
+    creature.visible = false;
+    creature.traverse((obj) => {
+      if (obj.isMesh) obj.renderOrder = 4;
+    });
+    group.add(creature);
 
-    // Subtle ground shadow offset bottom-right (+x, +z) matching upper-left sun
-    const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
-    shadow.scale.set(type === 'snowDino' ? 1.45 : 1.15, 1.0, 0.58);
-    shadow.position.set(0.18, 0.012, 0.16);
+    // 2. Soft ground contact shadow (fades in smoothly as sculpture is formed)
+    const shadowMat = this.shadowMat.clone();
+    shadowMat.opacity = 0.0;
+    const shadow = new THREE.Mesh(this.shadowGeo, shadowMat);
+    shadow.scale.set(type === 'snowDino' ? 1.38 : 1.15, 1.0, 0.85);
+    shadow.position.set(0.14, 0.012, 0.14);
     shadow.renderOrder = 2;
     group.add(shadow);
 
-    group.position.set(worldX, 0, worldZ);
+    // 3. Animated hinged scissor Snow Clip (雪夹子) right around the placement spot
+    const clip = createSnowClipRig(type);
+    clip.root.scale.setScalar(baseScale);
+    clip.root.position.y = 1.35;
+    clip.frontHalf.rotation.y = 0.68;
+    clip.backHalf.rotation.y = -0.68;
+    clip.root.traverse((obj) => {
+      if (obj.isMesh) obj.renderOrder = 7;
+    });
+    group.add(clip.root);
+
+    // 4. Snow-powder puff particles burst right when the snow clip snaps shut
+    const puffMat = new THREE.MeshBasicMaterial({
+      color: 0xf7faff,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    });
+    const puffs = [];
+    for (let i = 0; i < 12; i++) {
+      const m = new THREE.Mesh(this.puffGeo, puffMat);
+      m.visible = false;
+      m.renderOrder = 8;
+      const angle = (i / 12) * Math.PI * 2 + (i % 3) * 0.2;
+      const speed = 0.55 + (i % 4) * 0.22;
+      group.add(m);
+      puffs.push({
+        mesh: m,
+        vx: Math.cos(angle) * speed,
+        vy: 0.75 + (i % 3) * 0.35,
+        vz: Math.sin(angle) * speed,
+      });
+    }
+
     this.scene.add(group);
     this.sculptures.push(group);
+
+    this.activeClips.push({
+      group,
+      creature,
+      baseScale,
+      shadowMat,
+      clip,
+      puffMat,
+      puffs,
+      onClampImpact,
+      impacted: false,
+      elapsed: 0,
+      duration: 0.74,
+    });
+
     return group;
   }
 
+  /**
+   * Advances all in-progress snow-clip clamping animations smoothly at 60fps.
+   */
+  update(dt) {
+    for (let i = this.activeClips.length - 1; i >= 0; i--) {
+      const a = this.activeClips[i];
+      a.elapsed += dt;
+      const t = a.elapsed;
+
+      // Phase 1 (0.00 - 0.16s): Open snow-clip swoops smoothly down into snow
+      if (t < 0.16) {
+        const k = t / 0.16;
+        const easeOut = 1 - Math.pow(1 - k, 3);
+        a.clip.root.position.y = THREE.MathUtils.lerp(1.35, 0.0, easeOut);
+        a.clip.frontHalf.rotation.y = 0.68;
+        a.clip.backHalf.rotation.y = -0.68;
+      }
+      // Phase 2 (0.16 - 0.34s): Two hinged shells SNAP SHUT packing snow!
+      else if (t < 0.34) {
+        const k = (t - 0.16) / 0.18;
+        const ease = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        const openAngle = THREE.MathUtils.lerp(0.68, 0.0, ease);
+        a.clip.root.position.y = -Math.sin(k * Math.PI) * 0.06;
+        a.clip.frontHalf.rotation.y = openAngle;
+        a.clip.backHalf.rotation.y = -openAngle;
+
+        if (!a.impacted && k >= 0.72) {
+          a.impacted = true;
+          a.creature.visible = true;
+          a.creature.scale.set(a.baseScale, a.baseScale * 0.86, a.baseScale);
+          if (typeof a.onClampImpact === 'function') {
+            a.onClampImpact();
+          }
+          for (const p of a.puffs) {
+            p.mesh.visible = true;
+            p.mesh.position.set(0, 0.24, 0);
+          }
+          a.puffMat.opacity = 0.92;
+        }
+      }
+      // Phase 3 (0.34 - 0.54s): Hinged shells swing OPEN revealing the freshly packed snow creature!
+      else if (t < 0.54) {
+        const k = (t - 0.34) / 0.20;
+        const ease = 1 - Math.pow(1 - k, 3);
+        const openAngle = THREE.MathUtils.lerp(0.0, 0.78, ease);
+        a.clip.root.position.y = 0.0;
+        a.clip.frontHalf.rotation.y = openAngle;
+        a.clip.backHalf.rotation.y = -openAngle;
+
+        // Gentle spring decompress of packed snow sculpture & shadow fade-in
+        const sy = THREE.MathUtils.lerp(0.86, 1.0, ease);
+        a.creature.scale.set(a.baseScale, a.baseScale * sy, a.baseScale);
+        a.shadowMat.opacity = 0.26 * ease;
+      }
+      // Phase 4 (0.54 - 0.74s): Open snow-clip lifts away & fades smoothly out
+      else if (t < a.duration) {
+        const k = (t - 0.54) / (a.duration - 0.54);
+        const easeIn = k * k;
+        a.clip.root.position.y = THREE.MathUtils.lerp(0.0, 1.45, easeIn);
+        a.clip.frontHalf.rotation.y = 0.78 + k * 0.14;
+        a.clip.backHalf.rotation.y = -(0.78 + k * 0.14);
+        a.creature.scale.setScalar(a.baseScale);
+        a.shadowMat.opacity = 0.26;
+
+        const opacity = Math.max(0, 1 - k * 1.15);
+        for (const mat of a.clip.materials) {
+          mat.opacity = opacity;
+        }
+      }
+
+      // Animate snow-powder burst puffs after clamp impact
+      if (a.impacted) {
+        const pt = Math.max(0, t - 0.29);
+        const puffLife = Math.min(pt / 0.42, 1.0);
+        a.puffMat.opacity = Math.max(0, (1 - puffLife) * 0.85);
+        for (const p of a.puffs) {
+          p.mesh.position.set(
+            p.vx * pt,
+            Math.max(0.03, 0.22 + p.vy * pt - 2.1 * pt * pt),
+            p.vz * pt
+          );
+          const s = 1.0 - puffLife * 0.65;
+          p.mesh.scale.setScalar(Math.max(0.01, s));
+        }
+      }
+
+      // Clean up clip rig & puffs once animation completes (leaving permanent snow sculpture)
+      if (t >= a.duration) {
+        a.creature.visible = true;
+        a.creature.scale.setScalar(a.baseScale);
+        a.shadowMat.opacity = 0.26;
+        this._disposeClipRig(a);
+        this.activeClips.splice(i, 1);
+      }
+    }
+  }
+
+  _disposeClipRig(anim) {
+    anim.group.remove(anim.clip.root);
+    anim.clip.root.traverse((obj) => {
+      if (obj.isMesh && obj.geometry) obj.geometry.dispose();
+    });
+    for (const mat of anim.clip.materials) mat.dispose();
+    for (const p of anim.puffs) {
+      anim.group.remove(p.mesh);
+    }
+    anim.puffMat.dispose();
+  }
+
   clear() {
+    for (const anim of this.activeClips) {
+      this._disposeClipRig(anim);
+    }
+    this.activeClips.length = 0;
+
     for (const group of this.sculptures) {
+      group.traverse((obj) => {
+        if (obj.isMesh && obj.geometry && obj.geometry !== this.shadowGeo && obj.geometry !== this.puffGeo) {
+          obj.geometry.dispose();
+        }
+      });
       this.scene.remove(group);
     }
     this.sculptures.length = 0;
@@ -1279,11 +1769,9 @@ export class SnowSculptureManager {
 
   dispose() {
     this.clear();
-    this.pigeonGeo.dispose();
-    this.dinoGeo.dispose();
+    this.packedSnowMat.dispose();
     this.shadowGeo.dispose();
-    this.frontSnowMat.dispose();
-    this.sideSnowMat.dispose();
     this.shadowMat.dispose();
+    this.puffGeo.dispose();
   }
 }

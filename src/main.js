@@ -425,22 +425,26 @@ class SnowfieldApp {
 
       const tool = this.activeTool;
 
-      // Place extruded silhouette snow sculpture on tap/release
+      // Trigger hinged snow-clip clamping animation -> molded packed-snow Pigeon/Dino
       if (this.isDrawing && tool.mode === 'sculpture') {
         const hit = this.snowEngine.screenToSnow(e.clientX, e.clientY, this.width, this.height);
         if (hit && hit.inSnow) {
-          this.sculptures.placeSculpture(tool.sculptureType, hit.x, hit.z);
-          // Subtle base contact press so sculpture sits nestled in snow
-          this.snowEngine.queueStamp(
-            hit.x,
-            hit.z,
-            tool.baseImprintRadius,
-            0.9,
-            STAMP_TOOLS.SCULPTURE_BASE,
-            STAMP_BLEND.SCREEN
-          );
+          const hitX = hit.x;
+          const hitZ = hit.z;
+          const imprintRadius = tool.baseImprintRadius;
+          const toolId = tool.id;
+          this.sculptures.placeSculpture(tool.sculptureType, hitX, hitZ, () => {
+            this.snowEngine.queueStamp(
+              hitX,
+              hitZ,
+              imprintRadius,
+              0.92,
+              STAMP_TOOLS.SCULPTURE_BASE,
+              STAMP_BLEND.SCREEN
+            );
+            this.audio.onStrokeStart(toolId, hit);
+          });
           this.toolCursor.triggerTapAnimation();
-          this.audio.onStrokeStart(tool.id, hit);
         }
       }
 
@@ -494,6 +498,7 @@ class SnowfieldApp {
       lastTime = now;
       const elapsed = this.clock.getElapsedTime();
 
+      this.sculptures.update(dt);
       this.snowEngine.update(elapsed);
       this.toolCursor.update(dt);
       this.snowEngine.render();
