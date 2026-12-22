@@ -2,6 +2,7 @@ import './style.css';
 import * as THREE from 'three';
 import { SnowEngine, STAMP_TOOLS, STAMP_BLEND } from './snowEngine.js';
 import { ToolCursorRenderer, SnowSculptureManager } from './models3D.js';
+import { SnowCatCompanion } from './catCompanion.js';
 import { SnowAudio } from './audio.js';
 import { SnowUI } from './ui.js';
 
@@ -110,6 +111,7 @@ class SnowfieldApp {
     this.snowEngine = new SnowEngine(this.renderer);
     this.toolCursor = new ToolCursorRenderer(this.renderer);
     this.sculptures = new SnowSculptureManager(this.snowEngine.scene);
+    this.cat = new SnowCatCompanion(this.snowEngine.scene, this.snowEngine.camera);
     this.audio = new SnowAudio();
     this.ui = new SnowUI({
       onToolChange: (toolId) => this._handleToolChange(toolId),
@@ -130,6 +132,12 @@ class SnowfieldApp {
     this.isDrawing = false;
     this.lastSnowPoint = null;
     this.lastMoveTime = 0;
+
+    // Interactive Christmas Cat click-pet vs long-press scruff-drag state
+    this.catPointerId = null;
+    this.catPressStart = null;
+    this.catHoldTimer = null;
+    this.catIsDragging = false;
 
     // Paw tap-vs-drag & single long-press deepen state
     this.pawStartClient = null;
@@ -161,6 +169,13 @@ class SnowfieldApp {
     if (this.longPressTimer !== null) {
       clearTimeout(this.longPressTimer);
       this.longPressTimer = null;
+    }
+  }
+
+  _clearCatHoldTimer() {
+    if (this.catHoldTimer !== null) {
+      clearTimeout(this.catHoldTimer);
+      this.catHoldTimer = null;
     }
   }
 
@@ -438,6 +453,7 @@ class SnowfieldApp {
       this.renderer.setSize(this.width, this.height);
       this.snowEngine.resize(this.width, this.height, this.pixelRatio);
       this.toolCursor.resize(this.width, this.height);
+      this.cat.handleResize();
     };
 
     this._onFirstGesture = () => {
@@ -449,7 +465,44 @@ class SnowfieldApp {
     this._onPointerDown = (e) => {
       if (this.ui.isDialogOpen()) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (this.catPointerId !== null) return;
       if (this.activePointerId !== null && this.activePointerId !== e.pointerId) return;
+
+      // Check interactive Christmas Cat FIRST so petting or scruff-dragging never draws on snow underneath
+      if (this.cat.hitTest(e.clientX, e.clientY, this.width, this.height)) {
+        e.preventDefault();
+        this.audio.unlock();
+        this._clearCatHoldTimer();
+
+        this.catPointerId = e.pointerId;
+        this.catPressStart = { x: e.clientX, y: e.clientY };
+        this.catIsDragging = false;
+
+        if (typeof canvas.setPointerCapture === 'function') {
+          try {
+            canvas.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore synthetic pointer capture error
+          }
+        }
+
+        // Hide 3D drawing cursor while petting or holding the cat
+        this.toolCursor.setState({ visible: false, isPressed: false });
+        canvas.style.cursor = 'grabbing';
+
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const pid = e.pointerId;
+        this.catHoldTimer = setTimeout(() => {
+          this.catHoldTimer = null;
+          if (this.catPointerId === pid && !this.catIsDragging) {
+            this.catIsDragging = true;
+            this.cat.startScruffDrag(startX, startY, this.width, this.height);
+            this.audio.playCatPickup();
+          }
+        }, 210);
+        return;
+      }
 
       e.preventDefault();
       this._clearLongPressTimer();
@@ -567,7 +620,38 @@ class SnowfieldApp {
     };
 
     this._onPointerMove = (e) => {
+      if (this.catPointerId !== null) {
+        if (e.pointerId !== this.catPointerId) return;
+        e.preventDefault();
+        if (!this.catIsDragging && this.catPressStart) {
+          const moved = Math.hypot(
+            e.clientX - this.catPressStart.x,
+            e.clientY - this.catPressStart.y
+          );
+          if (moved >= 10) {
+            this._clearCatHoldTimer();
+            this.catIsDragging = true;
+            this.cat.startScruffDrag(e.clientX, e.clientY, this.width, this.height);
+            this.audio.playCatPickup();
+          }
+        }
+        if (this.catIsDragging) {
+          this.cat.updateScruffDrag(e.clientX, e.clientY, this.width, this.height);
+        }
+        return;
+      }
+
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+
+      // Subtle desktop affordance: show grab cursor when hovering over the cat while not drawing
+      if (!this.isDrawing && e.pointerType === 'mouse' && !this.ui.isDialogOpen()) {
+        const overCat = this.cat.hitTest(e.clientX, e.clientY, this.width, this.height);
+        canvas.style.cursor = overCat ? 'grab' : 'default';
+        if (overCat) {
+          this.toolCursor.setState({ visible: false, isPressed: false });
+          return;
+        }
+      }
 
       const tool = this.activeTool;
       const samples =
@@ -703,6 +787,34 @@ class SnowfieldApp {
     };
 
     this._onPointerUp = (e) => {
+      if (this.catPointerId !== null) {
+        if (e.pointerId !== this.catPointerId) return;
+        this._clearCatHoldTimer();
+        if (typeof canvas.hasPointerCapture === 'function' && canvas.hasPointerCapture(e.pointerId)) {
+          try {
+            canvas.releasePointerCapture(e.pointerId);
+          } catch {
+            // Ignore release errors
+          }
+        }
+
+        if (this.catIsDragging) {
+          this.cat.endScruffDrag((depthFactor) => {
+            this.audio.playSnowThump('catPaw', depthFactor);
+          });
+        } else {
+          // Short click/tap: joyful face + upturned smile + sakura-pink pixel hearts!
+          this.cat.triggerPet();
+          this.audio.playCatPurr();
+        }
+
+        this.catPointerId = null;
+        this.catPressStart = null;
+        this.catIsDragging = false;
+        canvas.style.cursor = 'default';
+        return;
+      }
+
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
 
       this._clearLongPressTimer();
@@ -759,8 +871,9 @@ class SnowfieldApp {
     };
 
     this._onPointerLeave = (e) => {
-      if (this.isDrawing) return;
+      if (this.isDrawing || this.catPointerId !== null) return;
       if (e.pointerType === 'mouse') {
+        canvas.style.cursor = 'default';
         this.toolCursor.setState({ visible: false, isPressed: false });
       }
     };
@@ -804,10 +917,12 @@ class SnowfieldApp {
         const eased = this.nightProgress * this.nightProgress * (3 - 2 * this.nightProgress);
         this.snowEngine.setNight(eased);
         this.sculptures.setNight(eased);
+        this.cat.setNight(eased);
         this.toolCursor.setNight(eased);
       }
 
       this.sculptures.update(dt);
+      this.cat.update(dt);
       this.snowEngine.update(elapsed);
       this.toolCursor.update(dt);
       this.snowEngine.render();
@@ -818,6 +933,7 @@ class SnowfieldApp {
 
   dispose() {
     this._clearLongPressTimer();
+    this._clearCatHoldTimer();
     if (this.isRecording) {
       this._stopRecording();
     }
@@ -839,6 +955,7 @@ class SnowfieldApp {
 
     this.ui.dispose();
     this.audio.dispose();
+    this.cat.dispose();
     this.sculptures.dispose();
     this.toolCursor.dispose();
     this.snowEngine.dispose();

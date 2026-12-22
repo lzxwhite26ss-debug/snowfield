@@ -445,6 +445,72 @@ export class SnowAudio {
   }
 
   /**
+   * Cute warm synthesized cat chirp + soft purr when clicking/petting the Christmas cat.
+   */
+  playCatPurr() {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime;
+
+    // Gentle rising-falling happy chirp ("mrr~")
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.24);
+
+    // Subtle trill LFO for adorable purr-chirp vibrato
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(28, now);
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.setValueAtTime(24, now);
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1600, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.26);
+
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+
+    osc.start(now);
+    lfo.start(now);
+    osc.stop(now + 0.28);
+    lfo.stop(now + 0.28);
+  }
+
+  /**
+   * Playful tiny surprised upward "mew?" when lifting the cat by its scruff.
+   */
+  playCatPickup() {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(720, now + 0.13);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+
+    osc.connect(g);
+    g.connect(this.masterGain);
+
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  /**
    * Creates a fresh MediaStream audio track tapping the master output for MediaRecorder.
    * Returns { track, release } or null if WebAudio is unavailable.
    */
