@@ -1419,18 +1419,102 @@ function createMoldedSnowDino(snowMat) {
 }
 
 /**
- * Builds an animated two-half hinged scissor Snow Clip (雪夹子) inspired by real
- * snowball makers: two molded outer half-shells + scissor handles pivoting at a pin!
+ * Clips a group of 3D meshes along the local z = 0 plane (Sutherland-Hodgman)
+ * to produce an exact hollow clamshell half-mold (+Z or -Z) matching the
+ * sculpted Pigeon or Dinosaur silhouette with subtle mold wall thickness.
  */
-function createSnowClipRig(type) {
+function buildClippedHalfShellGeometry(templateGroup, sideSign, inflateScale = 1.09) {
+  templateGroup.updateMatrixWorld(true);
+  const outPositions = [];
+  const EPS = 1e-5;
+
+  const isInside = (v) => v[2] * sideSign >= -EPS;
+  const intersectZ0 = (a, b) => {
+    const dz = b[2] - a[2];
+    const t = Math.abs(dz) > 1e-7 ? -a[2] / dz : 0.5;
+    return [
+      a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t,
+      0,
+    ];
+  };
+
+  // Compute approximate center for uniform outward mold-shell inflation
+  const box = new THREE.Box3().setFromObject(templateGroup);
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+
+  templateGroup.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    const raw = obj.geometry.index ? obj.geometry.toNonIndexed() : obj.geometry.clone();
+    raw.applyMatrix4(obj.matrixWorld);
+
+    const pos = raw.attributes.position;
+    // Slightly inflate around creature center so the mold shell wraps cleanly outside the snow figure
+    for (let i = 0; i < pos.count; i++) {
+      const x = center.x + (pos.getX(i) - center.x) * inflateScale;
+      const y = center.y + (pos.getY(i) - center.y) * inflateScale;
+      const z = pos.getZ(i) * (inflateScale + 0.05);
+      pos.setXYZ(i, x, y, z);
+    }
+
+    for (let i = 0; i < pos.count; i += 3) {
+      const tri = [
+        [pos.getX(i), pos.getY(i), pos.getZ(i)],
+        [pos.getX(i + 1), pos.getY(i + 1), pos.getZ(i + 1)],
+        [pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2)],
+      ];
+
+      const poly = [];
+      for (let e = 0; e < 3; e++) {
+        const curr = tri[e];
+        const next = tri[(e + 1) % 3];
+        const currIn = isInside(curr);
+        const nextIn = isInside(next);
+        if (currIn && nextIn) {
+          poly.push(next);
+        } else if (currIn && !nextIn) {
+          poly.push(intersectZ0(curr, next));
+        } else if (!currIn && nextIn) {
+          poly.push(intersectZ0(curr, next));
+          poly.push(next);
+        }
+      }
+
+      if (poly.length >= 3) {
+        for (let k = 1; k < poly.length - 1; k++) {
+          outPositions.push(
+            poly[0][0], poly[0][1], poly[0][2],
+            poly[k][0], poly[k][1], poly[k][2],
+            poly[k + 1][0], poly[k + 1][1], poly[k + 1][2]
+          );
+        }
+      }
+    }
+
+    raw.dispose();
+  });
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.Float32BufferAttribute(outPositions, 3));
+  merged.computeVertexNormals();
+  return merged;
+}
+
+/**
+ * Builds an animated two-half hinged scissor Snow Clip (雪夹子) whose molded
+ * half-shells match the EXACT sculpted Pigeon or Dinosaur shape, paired with
+ * curved ribbed ergonomic scissor handles and a central hinge pin.
+ */
+function createSnowClipRig(type, cachedShells) {
   const isDino = type === 'snowDino';
   const shellColor = isDino ? 0x628ea8 : 0x7398c2; // Soft winter blue-gray / teal-blue clip
-  const innerColor = isDino ? 0x4b738c : 0x577ba4;
+  const innerColor = isDino ? 0x486d85 : 0x55779e;
   const pinColor = 0xe8eff8;
 
   const outerMat = new THREE.MeshStandardMaterial({
     color: shellColor,
-    roughness: 0.38,
+    roughness: 0.36,
     metalness: 0.04,
     flatShading: true,
     transparent: true,
@@ -1440,7 +1524,7 @@ function createSnowClipRig(type) {
 
   const innerMat = new THREE.MeshStandardMaterial({
     color: innerColor,
-    roughness: 0.52,
+    roughness: 0.56,
     metalness: 0.02,
     flatShading: true,
     transparent: true,
@@ -1457,67 +1541,66 @@ function createSnowClipRig(type) {
   });
 
   const root = new THREE.Group();
-  const pivotX = 0.86;
-  const pivotY = 0.50;
+  // Hinge sits cleanly behind the creature's tail so the matching animal shells swing open from the front!
+  const pivotX = isDino ? 1.10 : 0.94;
+  const pivotY = isDino ? 0.46 : 0.40;
 
-  // Helper to build one hinged half-arm (handle + cupped half-shell mold cavity)
-  const buildHalf = (sideSign) => {
-    // Pivot sits at (pivotX, pivotY, 0); rotating around Y swings the shell open/shut!
+  const buildHalf = (sideSign, shellGeo) => {
     const arm = new THREE.Group();
     arm.position.set(pivotX, pivotY, 0);
 
-    // Molded half-shell dome (hemisphere cupped around the snow creature!)
-    const shellRadius = isDino ? 0.66 : 0.56;
-    const phiStart = sideSign > 0 ? 0 : Math.PI;
-    const shellGeo = new THREE.SphereGeometry(shellRadius, 10, 8, phiStart, Math.PI, 0, Math.PI);
+    // 1. Exact sculpted animal half-shell mold cavity (outer molded shell + hollow concave interior)
+    const shellHolder = new THREE.Group();
+    shellHolder.position.set(-pivotX, -pivotY, sideSign * 0.012);
+    const outerMesh = new THREE.Mesh(shellGeo, outerMat);
+    const innerMesh = new THREE.Mesh(shellGeo, innerMat);
+    shellHolder.add(outerMesh, innerMesh);
+    arm.add(shellHolder);
 
-    const outerShell = new THREE.Mesh(shellGeo, outerMat);
-    const innerShell = new THREE.Mesh(shellGeo, innerMat);
+    // 2. Molded connecting lug joining the back of the animal shell to the central scissor hinge
+    const lugLen = isDino ? 0.34 : 0.30;
+    const lug = new THREE.Mesh(new THREE.BoxGeometry(lugLen, 0.14, 0.09), outerMat);
+    lug.position.set(-lugLen * 0.52, -0.02, sideSign * 0.06);
+    arm.add(lug);
 
-    const shellGroup = new THREE.Group();
-    shellGroup.add(outerShell, innerShell);
-    shellGroup.scale.set(isDino ? 1.24 : 1.18, isDino ? 1.14 : 0.96, 0.96);
-    shellGroup.position.set(-pivotX, isDino ? 0.08 : -0.02, sideSign * 0.02);
-    arm.add(shellGroup);
+    // Hinge collar ring around the pivot pin
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.09, 8), outerMat);
+    collar.position.set(0, sideSign * 0.05, 0);
+    arm.add(collar);
 
-    // Upper head dome lobe on the clip shell so it looks shaped like a pigeon/dino mold
-    const headShellGeo = new THREE.SphereGeometry(isDino ? 0.32 : 0.34, 9, 7, phiStart, Math.PI, 0, Math.PI);
-    const headShellOut = new THREE.Mesh(headShellGeo, outerMat);
-    const headShellIn = new THREE.Mesh(headShellGeo, innerMat);
-    const headShell = new THREE.Group();
-    headShell.add(headShellOut, headShellIn);
-    headShell.position.set(
-      -pivotX + (isDino ? -0.46 : -0.28),
-      isDino ? 0.56 : 0.34,
-      sideSign * 0.02
-    );
-    arm.add(headShell);
+    // 3. Curved ergonomic ribbed scissor handle (2 gently angled segments + tactile grip ribs + end stop)
+    const hSeg1 = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.14, 0.09), outerMat);
+    hSeg1.position.set(0.32, 0.01, -sideSign * 0.12);
+    hSeg1.rotation.y = sideSign * 0.24;
+    arm.add(hSeg1);
 
-    // Scissor-style connecting bar from mold shell to hinge pivot
-    const neckBar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.10), outerMat);
-    neckBar.position.set(-0.24, 0.0, sideSign * 0.08);
-    arm.add(neckBar);
+    const hSeg2 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.13, 0.09), outerMat);
+    hSeg2.position.set(0.92, 0.02, -sideSign * 0.28);
+    hSeg2.rotation.y = sideSign * 0.12;
+    arm.add(hSeg2);
 
-    // Curved ribbed scissor handle extending back past the pivot (+X)
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.16, 0.10), outerMat);
-    handle.position.set(0.56, 0.04, -sideSign * 0.16);
-    handle.rotation.y = sideSign * 0.20;
-    arm.add(handle);
+    // Subtle molded grip ribs along the outer scissor handle (just like real snowball clips!)
+    for (let r = 0; r < 4; r++) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.16, 0.115), outerMat);
+      rib.position.set(0.68 + r * 0.14, 0.02, -sideSign * (0.24 + r * 0.022));
+      rib.rotation.y = sideSign * 0.12;
+      arm.add(rib);
+    }
 
-    // Handle grip end tab
-    const gripEnd = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.14), outerMat);
-    gripEnd.position.set(1.12, 0.04, -sideSign * 0.26);
+    // Rounded handle grip end tab
+    const gripEnd = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.20, 0.13), outerMat);
+    gripEnd.position.set(1.26, 0.02, -sideSign * 0.33);
     arm.add(gripEnd);
 
     return arm;
   };
 
-  const frontHalf = buildHalf(1);  // +Z half-shell
-  const backHalf = buildHalf(-1);  // -Z half-shell
+  const frontHalf = buildHalf(1, cachedShells.front);
+  const backHalf = buildHalf(-1, cachedShells.back);
   root.add(frontHalf, backHalf);
 
   // Central hinge pivot pin
-  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.34, 7), pinMat);
+  const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.30, 8), pinMat);
   pin.position.set(pivotX, pivotY, 0);
   root.add(pin);
 
@@ -1531,7 +1614,7 @@ function createSnowClipRig(type) {
 
 /**
  * Manages plump snow-clip molded 3D Pigeon & Dino sculptures with animated
- * scissor snow-clip clamping transitions and snow-powder puff particles.
+ * anatomy-matched scissor snow-clip clamping transitions and snow-powder puff particles.
  */
 export class SnowSculptureManager {
   constructor(scene) {
@@ -1540,6 +1623,26 @@ export class SnowSculptureManager {
     this.activeClips = [];
 
     this.packedSnowMat = createPackedSnowMaterial();
+
+    // Pre-compute and cache exact matching clamshell half-mold geometries ONCE at startup!
+    const tmpPigeon = createMoldedSnowPigeon(this.packedSnowMat);
+    const tmpDino = createMoldedSnowDino(this.packedSnowMat);
+    this.cachedClipShells = {
+      snowPigeon: {
+        front: buildClippedHalfShellGeometry(tmpPigeon, 1, 1.10),
+        back: buildClippedHalfShellGeometry(tmpPigeon, -1, 1.10),
+      },
+      snowDino: {
+        front: buildClippedHalfShellGeometry(tmpDino, 1, 1.10),
+        back: buildClippedHalfShellGeometry(tmpDino, -1, 1.10),
+      },
+    };
+    tmpPigeon.traverse((o) => {
+      if (o.isMesh && o.geometry) o.geometry.dispose();
+    });
+    tmpDino.traverse((o) => {
+      if (o.isMesh && o.geometry) o.geometry.dispose();
+    });
 
     // Soft blue-gray ground contact shadow offset bottom-right
     this.shadowGeo = new THREE.CircleGeometry(0.58, 16);
@@ -1556,13 +1659,12 @@ export class SnowSculptureManager {
   }
 
   /**
-   * Starts a hinged snow-clip clamping animation at world (x, z) that squeezes
-   * snow into a plump 3D Snow Pigeon or Snow Dino and opens to reveal it!
+   * Starts an anatomy-matched hinged snow-clip clamping animation at world (x, z)
+   * that squeezes snow into a plump 3D Snow Pigeon or Snow Dino and opens to reveal it!
    */
   placeSculpture(type, worldX, worldZ, onClampImpact) {
     const group = new THREE.Group();
     group.position.set(worldX, 0, worldZ);
-    // Slight natural angle so front & side volume read gracefully
     group.rotation.y = -0.22;
 
     // 1. Plump packed-snow sculpture (starts hidden inside clip until clamp closes!)
@@ -1587,12 +1689,13 @@ export class SnowSculptureManager {
     shadow.renderOrder = 2;
     group.add(shadow);
 
-    // 3. Animated hinged scissor Snow Clip (雪夹子) right around the placement spot
-    const clip = createSnowClipRig(type);
+    // 3. Anatomy-matched hinged scissor Snow Clip (雪夹子) wrapping the exact Pigeon/Dino shape
+    const shells = type === 'snowDino' ? this.cachedClipShells.snowDino : this.cachedClipShells.snowPigeon;
+    const clip = createSnowClipRig(type, shells);
     clip.root.scale.setScalar(baseScale);
     clip.root.position.y = 1.35;
-    clip.frontHalf.rotation.y = 0.68;
-    clip.backHalf.rotation.y = -0.68;
+    clip.frontHalf.rotation.y = 0.64;
+    clip.backHalf.rotation.y = -0.64;
     clip.root.traverse((obj) => {
       if (obj.isMesh) obj.renderOrder = 7;
     });
@@ -1635,7 +1738,7 @@ export class SnowSculptureManager {
       onClampImpact,
       impacted: false,
       elapsed: 0,
-      duration: 0.74,
+      duration: 0.78,
     });
 
     return group;
@@ -1650,19 +1753,19 @@ export class SnowSculptureManager {
       a.elapsed += dt;
       const t = a.elapsed;
 
-      // Phase 1 (0.00 - 0.16s): Open snow-clip swoops smoothly down into snow
-      if (t < 0.16) {
-        const k = t / 0.16;
+      // Phase 1 (0.00 - 0.17s): Open animal-shaped snow-clip swoops down into snow
+      if (t < 0.17) {
+        const k = t / 0.17;
         const easeOut = 1 - Math.pow(1 - k, 3);
         a.clip.root.position.y = THREE.MathUtils.lerp(1.35, 0.0, easeOut);
-        a.clip.frontHalf.rotation.y = 0.68;
-        a.clip.backHalf.rotation.y = -0.68;
+        a.clip.frontHalf.rotation.y = 0.64;
+        a.clip.backHalf.rotation.y = -0.64;
       }
-      // Phase 2 (0.16 - 0.34s): Two hinged shells SNAP SHUT packing snow!
-      else if (t < 0.34) {
-        const k = (t - 0.16) / 0.18;
+      // Phase 2 (0.17 - 0.36s): Matching half-shells SNAP SHUT packing snow!
+      else if (t < 0.36) {
+        const k = (t - 0.17) / 0.19;
         const ease = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-        const openAngle = THREE.MathUtils.lerp(0.68, 0.0, ease);
+        const openAngle = THREE.MathUtils.lerp(0.64, 0.0, ease);
         a.clip.root.position.y = -Math.sin(k * Math.PI) * 0.06;
         a.clip.frontHalf.rotation.y = openAngle;
         a.clip.backHalf.rotation.y = -openAngle;
@@ -1681,27 +1784,26 @@ export class SnowSculptureManager {
           a.puffMat.opacity = 0.92;
         }
       }
-      // Phase 3 (0.34 - 0.54s): Hinged shells swing OPEN revealing the freshly packed snow creature!
-      else if (t < 0.54) {
-        const k = (t - 0.34) / 0.20;
+      // Phase 3 (0.36 - 0.57s): Matching shells swing OPEN revealing the freshly packed creature!
+      else if (t < 0.57) {
+        const k = (t - 0.36) / 0.21;
         const ease = 1 - Math.pow(1 - k, 3);
-        const openAngle = THREE.MathUtils.lerp(0.0, 0.78, ease);
+        const openAngle = THREE.MathUtils.lerp(0.0, 0.76, ease);
         a.clip.root.position.y = 0.0;
         a.clip.frontHalf.rotation.y = openAngle;
         a.clip.backHalf.rotation.y = -openAngle;
 
-        // Gentle spring decompress of packed snow sculpture & shadow fade-in
         const sy = THREE.MathUtils.lerp(0.86, 1.0, ease);
         a.creature.scale.set(a.baseScale, a.baseScale * sy, a.baseScale);
         a.shadowMat.opacity = 0.26 * ease;
       }
-      // Phase 4 (0.54 - 0.74s): Open snow-clip lifts away & fades smoothly out
+      // Phase 4 (0.57 - 0.78s): Open snow-clip lifts gracefully away & fades out
       else if (t < a.duration) {
-        const k = (t - 0.54) / (a.duration - 0.54);
+        const k = (t - 0.57) / (a.duration - 0.57);
         const easeIn = k * k;
         a.clip.root.position.y = THREE.MathUtils.lerp(0.0, 1.45, easeIn);
-        a.clip.frontHalf.rotation.y = 0.78 + k * 0.14;
-        a.clip.backHalf.rotation.y = -(0.78 + k * 0.14);
+        a.clip.frontHalf.rotation.y = 0.76 + k * 0.12;
+        a.clip.backHalf.rotation.y = -(0.76 + k * 0.12);
         a.creature.scale.setScalar(a.baseScale);
         a.shadowMat.opacity = 0.26;
 
@@ -1713,8 +1815,8 @@ export class SnowSculptureManager {
 
       // Animate snow-powder burst puffs after clamp impact
       if (a.impacted) {
-        const pt = Math.max(0, t - 0.29);
-        const puffLife = Math.min(pt / 0.42, 1.0);
+        const pt = Math.max(0, t - 0.30);
+        const puffLife = Math.min(pt / 0.44, 1.0);
         a.puffMat.opacity = Math.max(0, (1 - puffLife) * 0.85);
         for (const p of a.puffs) {
           p.mesh.position.set(
@@ -1727,7 +1829,6 @@ export class SnowSculptureManager {
         }
       }
 
-      // Clean up clip rig & puffs once animation completes (leaving permanent snow sculpture)
       if (t >= a.duration) {
         a.creature.visible = true;
         a.creature.scale.setScalar(a.baseScale);
@@ -1739,9 +1840,17 @@ export class SnowSculptureManager {
   }
 
   _disposeClipRig(anim) {
+    const sharedGeos = new Set([
+      this.cachedClipShells.snowPigeon.front,
+      this.cachedClipShells.snowPigeon.back,
+      this.cachedClipShells.snowDino.front,
+      this.cachedClipShells.snowDino.back,
+    ]);
     anim.group.remove(anim.clip.root);
     anim.clip.root.traverse((obj) => {
-      if (obj.isMesh && obj.geometry) obj.geometry.dispose();
+      if (obj.isMesh && obj.geometry && !sharedGeos.has(obj.geometry)) {
+        obj.geometry.dispose();
+      }
     });
     for (const mat of anim.clip.materials) mat.dispose();
     for (const p of anim.puffs) {
@@ -1769,6 +1878,10 @@ export class SnowSculptureManager {
 
   dispose() {
     this.clear();
+    this.cachedClipShells.snowPigeon.front.dispose();
+    this.cachedClipShells.snowPigeon.back.dispose();
+    this.cachedClipShells.snowDino.front.dispose();
+    this.cachedClipShells.snowDino.back.dispose();
     this.packedSnowMat.dispose();
     this.shadowGeo.dispose();
     this.shadowMat.dispose();
