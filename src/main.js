@@ -538,17 +538,27 @@ class SnowfieldApp {
         }, PAW_LONG_PRESS_MS);
       } else if (tool.mode === 'stamp') {
         this._discardUndo();
-        // Bas-relief pigeon stamp: instant crisp concave impression on tap
-        this.snowEngine.queueStamp(
-          hit.x,
-          hit.z,
-          tool.worldRadius,
-          tool.pressure,
-          tool.shaderToolId,
-          STAMP_BLEND.SCREEN
-        );
-        this.toolCursor.triggerTapAnimation();
-        this.audio.onStrokeStart(tool.id, hit);
+        // 3D world-space stamp transition: lift -> cadence pause -> strike (imprints snow on landing!) -> curved arc lift & fade
+        const hitX = hit.x;
+        const hitZ = hit.z;
+        const hitSnap = { x: hit.x, z: hit.z, depthFactor: hit.depthFactor };
+        const stampRadius = tool.worldRadius;
+        const stampPressure = tool.pressure;
+        const stampShaderId = tool.shaderToolId;
+        const toolId = tool.id;
+
+        this.toolCursor.suppressBriefly(0.84, e.clientX, e.clientY);
+        this.sculptures.placePigeonStamp(hitX, hitZ, () => {
+          this.snowEngine.queueStamp(
+            hitX,
+            hitZ,
+            stampRadius,
+            stampPressure,
+            stampShaderId,
+            STAMP_BLEND.SCREEN
+          );
+          this.audio.onStrokeStart(toolId, hitSnap);
+        });
         this.lastSnowPoint = null;
       } else if (tool.mode === 'sculpture') {
         // Sculpture follows cursor while held and drops cleanly on tap/release

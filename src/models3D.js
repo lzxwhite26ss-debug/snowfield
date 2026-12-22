@@ -995,6 +995,12 @@ export class ToolCursorRenderer {
     this._tapAnimProgress = 1.0; // 0..1 active, >=1 idle
     this._tapAnimDuration = 0.24; // seconds
 
+    // Temporary cursor suppression while a 3D world-space stamp animates at the click spot
+    this._suppressTimer = 0.0;
+    this._suppressOrigin = null;
+    this._suppressFade = 1.0;
+    this._nightAmount = 0.0;
+
     this._needsToolRender = true;
     this._lastPoseKey = '';
 
@@ -1003,6 +1009,7 @@ export class ToolCursorRenderer {
 
   setNight(value) {
     const v = THREE.MathUtils.clamp(value, 0, 1);
+    this._nightAmount = v;
     this.overlayMaterial.uniforms.uShadowColor.value.set(
       THREE.MathUtils.lerp(0.46, 0.14, v),
       THREE.MathUtils.lerp(0.54, 0.16, v),
@@ -1018,10 +1025,24 @@ export class ToolCursorRenderer {
     this.activeModel = this.models[toolId];
     this.activeModel.visible = true;
     this._tapAnimProgress = 1.0;
+    this._suppressTimer = 0.0;
+    this._suppressOrigin = null;
+    this._suppressFade = 1.0;
     this._lastPoseKey = '';
     this._needsToolRender = true;
     this._updatePose();
     this._updateQuadTransform();
+  }
+
+  /**
+   * Briefly hides the 2D hover cursor right at the click spot while a 3D world-space
+   * stamp animation plays so the user sees only the crisp animated stamp (never doubled).
+   */
+  suppressBriefly(seconds, originX, originY) {
+    this._suppressTimer = seconds;
+    this._suppressOrigin = { x: originX, y: originY };
+    this._suppressFade = 0.0;
+    this.overlayMaterial.uniforms.uOpacity.value = 0.0;
   }
 
   /**
@@ -1040,6 +1061,17 @@ export class ToolCursorRenderer {
     if (typeof isPressed === 'boolean') this.isPressed = isPressed;
     if (typeof depthFactor === 'number') this.depthFactor = depthFactor;
 
+    if (this._suppressTimer > 0 && this._suppressOrigin) {
+      const moved = Math.hypot(
+        this.pointerX - this._suppressOrigin.x,
+        this.pointerY - this._suppressOrigin.y
+      );
+      if (moved > 36) {
+        this._suppressTimer = 0.0;
+        this._suppressOrigin = null;
+      }
+    }
+
     this._updatePose();
     this._updateQuadTransform();
   }
@@ -1049,6 +1081,15 @@ export class ToolCursorRenderer {
       this._tapAnimProgress = Math.min(1.0, this._tapAnimProgress + dt / this._tapAnimDuration);
       this._needsToolRender = true;
       this._updatePose();
+    }
+
+    if (this._suppressTimer > 0) {
+      this._suppressTimer = Math.max(0, this._suppressTimer - dt);
+      this._suppressFade = 0.0;
+      this.overlayMaterial.uniforms.uOpacity.value = 0.0;
+    } else if (this._suppressFade < 1.0) {
+      this._suppressFade = Math.min(1.0, this._suppressFade + dt / 0.14);
+      this.overlayMaterial.uniforms.uOpacity.value = this.visible ? this._suppressFade : 0.0;
     }
   }
 
@@ -1092,13 +1133,14 @@ export class ToolCursorRenderer {
     // Shadow smoothly tightens & deepens as the tool presses onto snow
     const sOffX = THREE.MathUtils.lerp(0.088, 0.036, pressFactor);
     const sOffY = THREE.MathUtils.lerp(0.104, 0.044, pressFactor);
-    const sAlpha = THREE.MathUtils.lerp(0.30, 0.38, pressFactor);
+    const baseShadowAlpha = THREE.MathUtils.lerp(0.30, 0.42, this._nightAmount);
+    const sAlpha = THREE.MathUtils.lerp(baseShadowAlpha, baseShadowAlpha + 0.08, pressFactor);
     const sBlur = THREE.MathUtils.lerp(0.032, 0.018, pressFactor);
 
     this.overlayMaterial.uniforms.uShadowOffset.value.set(sOffX, sOffY);
     this.overlayMaterial.uniforms.uShadowAlpha.value = sAlpha;
     this.overlayMaterial.uniforms.uBlurRadius.value = sBlur;
-    this.overlayMaterial.uniforms.uOpacity.value = this.visible ? 1.0 : 0.0;
+    this.overlayMaterial.uniforms.uOpacity.value = this.visible ? this._suppressFade : 0.0;
 
     const poseKey = `${this.activeToolId}_${Math.round(pressFactor * 20)}_${Math.round(normX * 20)}`;
     if (poseKey !== this._lastPoseKey) {
@@ -1132,7 +1174,7 @@ export class ToolCursorRenderer {
   }
 
   render() {
-    if (!this.visible) return;
+    if (!this.visible || this._suppressFade <= 0.005) return;
 
     const prevTarget = this.renderer.getRenderTarget();
     const prevAutoClear = this.renderer.autoClear;
@@ -1645,6 +1687,7 @@ export class SnowSculptureManager {
     this.sculptures = [];
     this.stashed = [];
     this.activeClips = [];
+    this.activeStamps = [];
     this.shadowMats = new Set();
 
     this.nightAmount = 0;
@@ -1673,6 +1716,15 @@ export class SnowSculptureManager {
       if (o.isMesh && o.geometry) o.geometry.dispose();
     });
 
+    // Pre-cache world-space low-poly Pigeon Stamp geometries ONCE so rapid stamping is 60fps & GC-free
+    this.cachedStampGeos = {
+      knob: new THREE.IcosahedronGeometry(0.28, 1),
+      stem: makeFacetedLimb(0.14, 0.25, 0.56, 7),
+      block: new THREE.BoxGeometry(1.06, 0.30, 0.84),
+      pad: new THREE.BoxGeometry(0.98, 0.14, 0.76),
+      badge: new THREE.BoxGeometry(0.38, 0.16, 0.055),
+    };
+
     // Soft blue-gray ground contact shadow offset bottom-right
     this.shadowGeo = new THREE.CircleGeometry(0.58, 16);
     this.shadowGeo.rotateX(-Math.PI / 2);
@@ -1683,7 +1735,7 @@ export class SnowSculptureManager {
       depthWrite: false,
     });
 
-    // Shared tiny cube geometry for crisp pixelated snow-powder puffs during clamping
+    // Shared tiny cube geometry for crisp pixelated snow-powder puffs during clamping & stamping
     this.puffGeo = new THREE.BoxGeometry(0.075, 0.075, 0.075);
   }
 
@@ -1695,6 +1747,115 @@ export class SnowSculptureManager {
     for (const mat of this.shadowMats) {
       mat.color.copy(this.shadowMat.color);
     }
+  }
+
+  /**
+   * Starts a punchy, silky 60fps 3D stamp transition at world (x, z):
+   * 1) Anticipation lift up  2) Brief apex cadence pause  3) Brisk downward strike
+   *    -> invokes onStampImpact() right as the pad hits snow!
+   * 4) Tactile press-in hold  5) Smooth curved arc lift-off fading smoothly to transparent.
+   */
+  placePigeonStamp(worldX, worldZ, onStampImpact) {
+    const group = new THREE.Group();
+    group.position.set(worldX, 0, worldZ);
+
+    const makeStampMat = (color, roughness) =>
+      new THREE.MeshStandardMaterial({
+        color,
+        roughness,
+        metalness: 0.02,
+        flatShading: true,
+        transparent: true,
+        opacity: 0.72,
+      });
+
+    const woodMat = makeStampMat(0xb98558, 0.78);
+    const woodDarkMat = makeStampMat(0x8c603c, 0.82);
+    const mountBlueMat = makeStampMat(0x637f9f, 0.80);
+    const rubberMat = makeStampMat(0x45566c, 0.88);
+    const embossMat = makeStampMat(0xcad7e6, 0.72);
+    const stampMaterials = [woodMat, woodDarkMat, mountBlueMat, rubberMat, embossMat];
+
+    // Pivot sits at the bottom center of the rubber pad (y = 0 touches snow cleanly)
+    const stampRig = new THREE.Group();
+    const g = this.cachedStampGeos;
+
+    const knob = new THREE.Mesh(g.knob, woodMat);
+    knob.position.set(0, 1.14, 0);
+    stampRig.add(knob);
+
+    const stem = new THREE.Mesh(g.stem, woodDarkMat);
+    stem.position.set(0, 0.72, 0);
+    stampRig.add(stem);
+
+    const block = new THREE.Mesh(g.block, mountBlueMat);
+    block.position.set(0, 0.29, 0);
+    stampRig.add(block);
+
+    const pad = new THREE.Mesh(g.pad, rubberMat);
+    pad.position.set(0, 0.07, 0);
+    stampRig.add(pad);
+
+    const badge = new THREE.Mesh(g.badge, embossMat);
+    badge.position.set(0, 0.29, 0.43);
+    stampRig.add(badge);
+
+    stampRig.traverse((obj) => {
+      if (obj.isMesh) obj.renderOrder = 7;
+    });
+    stampRig.position.set(0, 0.28, 0);
+    stampRig.rotation.set(0.04, -0.24, 0.05);
+    group.add(stampRig);
+
+    // Dynamic ground contact shadow tracking the stamp height
+    const shadowMat = this.shadowMat.clone();
+    shadowMat.color.copy(this.shadowMat.color);
+    shadowMat.opacity = 0.16;
+    this.shadowMats.add(shadowMat);
+    const shadow = new THREE.Mesh(this.shadowGeo, shadowMat);
+    shadow.scale.set(1.15, 1.0, 0.90);
+    shadow.position.set(0.16, 0.012, 0.16);
+    shadow.renderOrder = 2;
+    group.add(shadow);
+
+    // Subtle crisp snow-powder puffs bursting right on stamp impact
+    const puffMat = new THREE.MeshBasicMaterial({
+      color: 0xf7faff,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+    });
+    const puffs = [];
+    for (let i = 0; i < 10; i++) {
+      const m = new THREE.Mesh(this.puffGeo, puffMat);
+      m.visible = false;
+      m.renderOrder = 8;
+      const angle = (i / 10) * Math.PI * 2 + (i % 2) * 0.18;
+      const speed = 0.58 + (i % 3) * 0.24;
+      group.add(m);
+      puffs.push({
+        mesh: m,
+        vx: Math.cos(angle) * speed,
+        vy: 0.68 + (i % 3) * 0.28,
+        vz: Math.sin(angle) * speed,
+      });
+    }
+
+    this.scene.add(group);
+
+    this.activeStamps.push({
+      group,
+      stampRig,
+      stampMaterials,
+      shadow,
+      shadowMat,
+      puffMat,
+      puffs,
+      onStampImpact,
+      impacted: false,
+      elapsed: 0,
+      duration: 0.86,
+    });
   }
 
   /**
@@ -1787,7 +1948,7 @@ export class SnowSculptureManager {
   }
 
   /**
-   * Advances all in-progress snow-clip clamping animations smoothly at 60fps.
+   * Advances all in-progress snow-clip and pigeon-stamp animations smoothly at 60fps.
    */
   update(dt) {
     for (let i = this.activeClips.length - 1; i >= 0; i--) {
@@ -1879,6 +2040,179 @@ export class SnowSculptureManager {
         this.activeClips.splice(i, 1);
       }
     }
+
+    // === Update active Pigeon Stamp transitions ===
+    for (let i = this.activeStamps.length - 1; i >= 0; i--) {
+      const a = this.activeStamps[i];
+      a.elapsed += dt;
+      const t = a.elapsed;
+      const rig = a.stampRig;
+
+      let opacity = 1.0;
+      let shadowAlpha = 0.22;
+      let shadowScale = 1.0;
+      let shadowShift = 0.14;
+
+      // Beat 1 (0.00 - 0.16s): Snappy anticipation lift up & slight wind-up tilt
+      if (t < 0.16) {
+        const k = t / 0.16;
+        const easeOut = 1 - Math.pow(1 - k, 3);
+        const y = THREE.MathUtils.lerp(0.28, 1.48, easeOut);
+        rig.position.set(
+          THREE.MathUtils.lerp(0.0, -0.10, easeOut),
+          y,
+          THREE.MathUtils.lerp(0.0, -0.05, easeOut)
+        );
+        rig.rotation.set(
+          THREE.MathUtils.lerp(0.04, -0.22, easeOut),
+          -0.24,
+          THREE.MathUtils.lerp(0.05, -0.15, easeOut)
+        );
+        const stretch = Math.sin(k * Math.PI) * 0.07;
+        rig.scale.set(1 - stretch * 0.55, 1 + stretch, 1 - stretch * 0.55);
+
+        opacity = THREE.MathUtils.lerp(0.72, 1.0, Math.min(t / 0.06, 1.0));
+        shadowAlpha = THREE.MathUtils.lerp(0.20, 0.10, easeOut);
+        shadowScale = THREE.MathUtils.lerp(1.05, 0.72, easeOut);
+        shadowShift = THREE.MathUtils.lerp(0.14, 0.34, easeOut);
+      }
+      // Beat 2 (0.16 - 0.22s): Crisp apex cadence hang ("顿挫" pause before slam)
+      else if (t < 0.22) {
+        const k = (t - 0.16) / 0.06;
+        const crest = Math.sin(k * Math.PI * 0.5);
+        rig.position.set(-0.10, 1.48 + crest * 0.06, -0.05);
+        rig.rotation.set(-0.22 - crest * 0.03, -0.24, -0.15 - crest * 0.02);
+        rig.scale.set(0.98, 1.03, 0.98);
+
+        shadowAlpha = 0.09;
+        shadowScale = 0.70;
+        shadowShift = 0.36;
+      }
+      // Beat 3 (0.22 - 0.32s): Fast accelerating downward strike into snow!
+      else if (t < 0.32) {
+        const k = (t - 0.22) / 0.10;
+        const slam = Math.pow(k, 2.35);
+        rig.position.set(
+          THREE.MathUtils.lerp(-0.10, 0.0, slam),
+          THREE.MathUtils.lerp(1.54, -0.055, slam),
+          THREE.MathUtils.lerp(-0.05, 0.0, slam)
+        );
+        rig.rotation.set(
+          THREE.MathUtils.lerp(-0.25, 0.0, slam),
+          -0.24,
+          THREE.MathUtils.lerp(-0.17, 0.0, slam)
+        );
+        const speedStretch = Math.sin(k * Math.PI) * 0.09;
+        rig.scale.set(1 - speedStretch * 0.45, 1 + speedStretch, 1 - speedStretch * 0.45);
+
+        shadowAlpha = THREE.MathUtils.lerp(0.09, 0.30, slam);
+        shadowScale = THREE.MathUtils.lerp(0.70, 1.18, slam);
+        shadowShift = THREE.MathUtils.lerp(0.36, 0.08, slam);
+      }
+      // Beat 4 (0.32 - 0.46s): Tactile press hold & damped squash-settle ("顿挫"按实)
+      else if (t < 0.46) {
+        if (!a.impacted) {
+          this._triggerStampImpact(a);
+        }
+        const k = (t - 0.32) / 0.14;
+        const settle = 1 - Math.pow(1 - k, 3);
+        // Damped squash impulse right at impact that rebounds cleanly into firm press
+        const squash = (1 - settle) * 0.15;
+        rig.position.set(0.0, THREE.MathUtils.lerp(-0.055, -0.02, settle), 0.0);
+        rig.rotation.set(0.0, -0.24, Math.sin(k * Math.PI) * 0.03);
+        rig.scale.set(1 + squash * 0.72, 1 - squash, 1 + squash * 0.72);
+
+        shadowAlpha = 0.30;
+        shadowScale = THREE.MathUtils.lerp(1.22, 1.14, settle);
+        shadowShift = 0.08;
+      }
+      // Beat 5 (0.46 - 0.86s): Silky curved arc lift-off + gradual fade to transparent
+      else if (t < a.duration) {
+        if (!a.impacted) {
+          this._triggerStampImpact(a);
+        }
+        const k = (t - 0.46) / (a.duration - 0.46);
+        const smoothK = k * k * (3 - 2 * k);
+
+        // Parabolic 3D lifting arc: rises swiftly at first while sweeping smoothly to upper-right-back
+        const arcX = 0.98 * Math.pow(k, 1.38);
+        const arcY = -0.02 + 2.02 * (1 - Math.pow(1 - k, 2.25));
+        const arcZ = -0.34 * Math.pow(k, 1.45);
+        rig.position.set(arcX, arcY, arcZ);
+
+        // Natural wrist follow-through tilt along the exit arc
+        rig.rotation.set(
+          -0.16 * Math.sin(k * Math.PI * 0.85),
+          -0.24 + 0.34 * smoothK,
+          -0.46 * smoothK
+        );
+        const liftStretch = Math.sin(Math.min(k * 2.2, 1.0) * Math.PI) * 0.04;
+        rig.scale.set(1 - liftStretch * 0.4, 1 + liftStretch, 1 - liftStretch * 0.4);
+
+        // Hold crisp briefly as it reveals the fresh pigeon imprint, then fade smoothly to 0
+        const fadeT = THREE.MathUtils.clamp((k - 0.14) / 0.84, 0, 1);
+        opacity = 1.0 - fadeT * fadeT * (3 - 2 * fadeT);
+
+        const sFade = THREE.MathUtils.clamp(k / 0.55, 0, 1);
+        shadowAlpha = 0.30 * (1 - sFade * sFade);
+        shadowScale = THREE.MathUtils.lerp(1.14, 0.62, sFade);
+        shadowShift = THREE.MathUtils.lerp(0.08, 0.38, sFade);
+      }
+
+      // Apply opacity & shadow transforms
+      for (const mat of a.stampMaterials) {
+        mat.opacity = opacity;
+      }
+      a.shadowMat.opacity = shadowAlpha;
+      a.shadow.scale.set(1.15 * shadowScale, 1.0, 0.90 * shadowScale);
+      a.shadow.position.set(shadowShift + rig.position.x * 0.45, 0.012, shadowShift + rig.position.z * 0.35);
+
+      // Animate radial snow-powder puffs after stamp impact
+      if (a.impacted) {
+        const pt = Math.max(0, t - 0.32);
+        const puffLife = Math.min(pt / 0.40, 1.0);
+        a.puffMat.opacity = Math.max(0, (1 - puffLife) * 0.82);
+        for (const p of a.puffs) {
+          p.mesh.position.set(
+            p.vx * pt,
+            Math.max(0.025, 0.12 + p.vy * pt - 2.3 * pt * pt),
+            p.vz * pt
+          );
+          const s = 1.0 - puffLife * 0.68;
+          p.mesh.scale.setScalar(Math.max(0.01, s));
+        }
+      }
+
+      if (t >= a.duration) {
+        if (!a.impacted) {
+          this._triggerStampImpact(a);
+        }
+        this._disposeStampAnim(a);
+        this.activeStamps.splice(i, 1);
+      }
+    }
+  }
+
+  _triggerStampImpact(anim) {
+    anim.impacted = true;
+    if (typeof anim.onStampImpact === 'function') {
+      anim.onStampImpact();
+    }
+    for (const p of anim.puffs) {
+      p.mesh.visible = true;
+      p.mesh.position.set(0, 0.12, 0);
+    }
+    anim.puffMat.opacity = 0.86;
+  }
+
+  _disposeStampAnim(anim) {
+    this.scene.remove(anim.group);
+    for (const mat of anim.stampMaterials) {
+      mat.dispose();
+    }
+    this.shadowMats.delete(anim.shadowMat);
+    anim.shadowMat.dispose();
+    anim.puffMat.dispose();
   }
 
   finishAllAnimations() {
@@ -1895,6 +2229,17 @@ export class SnowSculptureManager {
       this._disposeClipRig(a);
     }
     this.activeClips.length = 0;
+
+    for (const a of this.activeStamps) {
+      if (!a.impacted) {
+        a.impacted = true;
+        if (typeof a.onStampImpact === 'function') {
+          a.onStampImpact();
+        }
+      }
+      this._disposeStampAnim(a);
+    }
+    this.activeStamps.length = 0;
   }
 
   _disposeClipRig(anim) {
@@ -1971,6 +2316,11 @@ export class SnowSculptureManager {
     }
     this.activeClips.length = 0;
 
+    for (const anim of this.activeStamps) {
+      this._disposeStampAnim(anim);
+    }
+    this.activeStamps.length = 0;
+
     for (const group of this.sculptures) {
       this.scene.remove(group);
       this._disposeGroup(group);
@@ -1985,6 +2335,7 @@ export class SnowSculptureManager {
     this.cachedClipShells.snowPigeon.back.dispose();
     this.cachedClipShells.snowDino.front.dispose();
     this.cachedClipShells.snowDino.back.dispose();
+    Object.values(this.cachedStampGeos).forEach((geo) => geo.dispose());
     this.packedSnowMat.dispose();
     this.shadowGeo.dispose();
     this.shadowMat.dispose();
