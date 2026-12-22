@@ -18,8 +18,11 @@
 
 html,
 body {
+  position: fixed;
+  inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background-color: #c5d1e0;
   overscroll-behavior: none;
@@ -35,6 +38,7 @@ body {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   touch-action: none;
 }
@@ -71,6 +75,7 @@ body {
   scrollbar-width: none;
   -ms-overflow-style: none;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
   touch-action: pan-x;
   pointer-events: auto;
 }
@@ -103,6 +108,7 @@ body {
   box-shadow: none;
   cursor: pointer;
   outline: none;
+  touch-action: pan-x;
   transition: transform 60ms steps(2);
 }
 

@@ -237,6 +237,8 @@ class SnowfieldApp {
       'video/webm;codecs=vp9',
       'video/webm;codecs=vp8',
       'video/webm',
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+      'video/mp4;codecs=avc1',
       'video/mp4',
     ];
     for (const mime of candidates) {
@@ -300,7 +302,7 @@ class SnowfieldApp {
     this.recordChunks = [];
     this.recordStream = canvasStream;
     this.recordAudioTap = stream === canvasStream ? null : audioTap;
-    this.recordMimeType = recorder.mimeType || mimeType || 'video/webm';
+    this.recordMimeType = recorder.mimeType || mimeType || '';
     this.mediaRecorder = recorder;
 
     recorder.ondataavailable = (ev) => {
@@ -311,7 +313,8 @@ class SnowfieldApp {
 
     recorder.onstop = () => {
       const chunks = this.recordChunks;
-      const outMime = this.recordMimeType || 'video/webm';
+      const chunkMime = chunks.length > 0 && chunks[0].type ? chunks[0].type : '';
+      const outMime = recorder.mimeType || this.recordMimeType || chunkMime || 'video/webm';
       this._cleanupRecordingStream();
       this.isRecording = false;
       this.mediaRecorder = null;
