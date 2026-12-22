@@ -294,7 +294,7 @@ export class SnowCatCompanion {
     this._disposables = { geometries: [], materials: [], textures: [] };
     this.raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
-    this._dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.55);
+    this._dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.05);
     this._rayHit = new THREE.Vector3();
     this._tmpVec = new THREE.Vector3();
 
@@ -319,8 +319,8 @@ export class SnowCatCompanion {
     this._buildCatModel();
     this.scene.add(this.root);
 
-    // Independent ground contact shadow staying flat on y = 0.014 directly beneath the cat
-    const shadowGeo = this._trackGeo(new THREE.CircleGeometry(0.76, 14));
+    // Independent ground contact shadow staying flat on y = 0.014 directly beneath the cat (1/2 mascot scale)
+    const shadowGeo = this._trackGeo(new THREE.CircleGeometry(0.40, 14));
     shadowGeo.rotateX(-Math.PI / 2);
     this.shadowMat = this._trackMat(
       new THREE.MeshBasicMaterial({
@@ -332,12 +332,12 @@ export class SnowCatCompanion {
     );
     this.shadowMesh = new THREE.Mesh(shadowGeo, this.shadowMat);
     this.shadowMesh.scale.set(1.08, 1.0, 1.32);
-    this.shadowMesh.position.set(this.root.position.x + 0.14, 0.014, this.root.position.z + 0.14);
+    this.shadowMesh.position.set(this.root.position.x + 0.07, 0.014, this.root.position.z + 0.07);
     this.shadowMesh.renderOrder = 2;
     this.scene.add(this.shadowMesh);
 
-    // Landing snow-powder puffs
-    this.puffGeo = this._trackGeo(new THREE.BoxGeometry(0.07, 0.07, 0.07));
+    // Landing snow-powder puffs (scaled for compact mascot)
+    this.puffGeo = this._trackGeo(new THREE.BoxGeometry(0.045, 0.045, 0.045));
     this.activePuffs = [];
 
     // Floating sakura-pink pixel hearts
@@ -352,7 +352,7 @@ export class SnowCatCompanion {
 
     this.targetPos = new THREE.Vector3(-0.4, 0, -14.8);
     this.yaw = 0.35;
-    this.walkSpeed = 1.48;
+    this.walkSpeed = 0.92;
 
     // Scruff-drag & drop physics state
     this.liftHeight = 0;
@@ -417,9 +417,9 @@ export class SnowCatCompanion {
     const fringeRedMat = this._trackMat(makeFlatMat({ color: 0xb81e28, roughness: 0.90 }));
     const fringeGreenMat = this._trackMat(makeFlatMat({ color: 0x174a2e, roughness: 0.90 }));
 
-    // Overall scale calibrated so the plush cat sits ~1.25–1.55 world units tall (adorable companion size!)
+    // Compact mascot scale (1/2 of previous size) so the cat accents the snowfield without overpowering drawings
     this.modelRoot = new THREE.Group();
-    this.modelRoot.scale.setScalar(1.06);
+    this.modelRoot.scale.setScalar(0.53);
     this.root.add(this.modelRoot);
 
     // Body pivot placed near the scruff/shoulders (y = 0.64, z = 0.16) so picking up by scruff
@@ -433,85 +433,102 @@ export class SnowCatCompanion {
     this.bodyContent.position.set(0, -0.64, -0.16);
     this.bodyPivot.add(this.bodyContent);
 
-    // === 1. Plump Low-Poly Torso (stretched plush cylinder/ovoid with tabby saddle stripes) ===
-    const torsoGeo = this._trackGeo(new THREE.SphereGeometry(0.42, 10, 8));
+    // === 1. Plump Low-Poly Torso (stretched plush ovoid with tabby saddle stripes) ===
+    const torsoGeo = this._trackGeo(new THREE.SphereGeometry(0.43, 10, 8));
     const torso = new THREE.Mesh(torsoGeo, bodyMat);
-    torso.scale.set(0.92, 0.82, 1.36);
-    torso.position.set(0, 0.56, -0.06);
+    torso.scale.set(0.94, 0.84, 1.38);
+    torso.position.set(0, 0.56, -0.05);
     torso.rotation.y = Math.PI * 0.5; // Align saddle stripes transversely across back
     this.bodyContent.add(torso);
 
-    // Cute tiny white plush fabric tag on back hip (subtle playful nod to the reference plush!)
-    const tagGeo = this._trackGeo(new THREE.BoxGeometry(0.02, 0.11, 0.14));
-    const tagMesh = new THREE.Mesh(tagGeo, hatFurMat);
-    tagMesh.position.set(-0.34, 0.54, -0.44);
-    tagMesh.rotation.set(0.1, -0.5, 0.15);
-    this.bodyContent.add(tagMesh);
-
-    // === 2. Four Articulated Tabby Legs (Shoulder/Hip Pivots for Coordinated Gait & Scruff Dangle) ===
+    // === 2. Four Articulated Tabby Legs with Embedded Plush Hip/Shoulder Sockets ===
     const makeLeg = (x, y, z, isBack) => {
       const pivot = new THREE.Group();
       pivot.position.set(x, y, z);
 
-      const legLen = isBack ? 0.44 : 0.43;
-      const limbGeo = this._trackGeo(new THREE.CylinderGeometry(0.135, 0.125, legLen, 7, 1));
+      // Rounded plush hip/shoulder ball joint embedded into torso so legs NEVER detach or show cylinder-top seams
+      const jointGeo = this._trackGeo(new THREE.SphereGeometry(isBack ? 0.175 : 0.162, 8, 6));
+      const joint = new THREE.Mesh(jointGeo, creamMat);
+      joint.scale.set(1.0, 1.08, isBack ? 1.18 : 1.06);
+      joint.position.set(0, 0.02, 0);
+      pivot.add(joint);
+
+      const legLen = isBack ? 0.48 : 0.47;
+      const limbGeo = this._trackGeo(new THREE.CylinderGeometry(0.140, 0.124, legLen, 7, 1));
       const limb = new THREE.Mesh(limbGeo, legMat);
-      limb.position.set(0, -legLen * 0.5, 0);
+      limb.position.set(0, -legLen * 0.46, 0);
       pivot.add(limb);
 
       // Soft rounded plush paw foot at bottom of leg
       const pawGeo = this._trackGeo(new THREE.SphereGeometry(0.138, 7, 6));
       const paw = new THREE.Mesh(pawGeo, creamMat);
       paw.scale.set(1.02, 0.72, 1.16);
-      paw.position.set(0, -legLen + 0.03, 0.035);
+      paw.position.set(0, -legLen + 0.05, 0.035);
       pivot.add(paw);
 
       this.bodyContent.add(pivot);
       return pivot;
     };
 
+    // Pivots tucked snugly inside the torso silhouette for seamless 360-degree walking & hanging joints
     this.legs = {
-      fl: makeLeg(0.22, 0.44, 0.28, false),
-      fr: makeLeg(-0.22, 0.44, 0.28, false),
-      bl: makeLeg(0.23, 0.45, -0.38, true),
-      br: makeLeg(-0.23, 0.45, -0.38, true),
+      fl: makeLeg(0.185, 0.47, 0.23, false),
+      fr: makeLeg(-0.185, 0.47, 0.23, false),
+      bl: makeLeg(0.185, 0.48, -0.30, true),
+      br: makeLeg(-0.185, 0.48, -0.30, true),
     };
 
-    // === 3. Articulated 3-Segment Banded Tabby Tail ===
+    // === 3. Articulated 3-Segment Banded Tabby Tail (deeply rooted into rump with rounded segment joints) ===
     this.tailBase = new THREE.Group();
-    this.tailBase.position.set(0, 0.70, -0.56);
-    this.tailBase.rotation.x = -0.68; // Cheerfully angled upward/back like the reference photo!
+    this.tailBase.position.set(0, 0.61, -0.45); // Rooted well inside the rump ellipsoid — zero floating gap!
+    this.tailBase.rotation.x = -0.68;
     this.bodyContent.add(this.tailBase);
 
-    const tSeg1Geo = this._trackGeo(new THREE.CylinderGeometry(0.088, 0.105, 0.24, 7));
+    // Rounded tail-root socket seamlessly bridging rump & first tail segment
+    const tRootGeo = this._trackGeo(new THREE.SphereGeometry(0.125, 7, 6));
+    const tRoot = new THREE.Mesh(tRootGeo, creamMat);
+    tRoot.position.set(0, 0.0, 0);
+    this.tailBase.add(tRoot);
+
+    const tSeg1Geo = this._trackGeo(new THREE.CylinderGeometry(0.090, 0.114, 0.28, 7));
     const tSeg1 = new THREE.Mesh(tSeg1Geo, creamMat);
-    tSeg1.position.set(0, 0.11, 0);
+    tSeg1.position.set(0, 0.13, 0);
     this.tailBase.add(tSeg1);
 
-    const tBand1Geo = this._trackGeo(new THREE.CylinderGeometry(0.092, 0.096, 0.11, 7));
+    const tBand1Geo = this._trackGeo(new THREE.CylinderGeometry(0.095, 0.102, 0.11, 7));
     const tBand1 = new THREE.Mesh(tBand1Geo, caramelMat);
-    tBand1.position.set(0, 0.17, 0);
+    tBand1.position.set(0, 0.19, 0);
     this.tailBase.add(tBand1);
 
     this.tailMid = new THREE.Group();
-    this.tailMid.position.set(0, 0.22, 0);
+    this.tailMid.position.set(0, 0.25, 0);
     this.tailMid.rotation.x = 0.12;
     this.tailBase.add(this.tailMid);
 
-    const tSeg2Geo = this._trackGeo(new THREE.CylinderGeometry(0.082, 0.090, 0.24, 7));
+    // Smooth ball joint between tail segment 1 & 2
+    const tJoint1Geo = this._trackGeo(new THREE.SphereGeometry(0.093, 7, 6));
+    const tJoint1 = new THREE.Mesh(tJoint1Geo, caramelMat);
+    this.tailMid.add(tJoint1);
+
+    const tSeg2Geo = this._trackGeo(new THREE.CylinderGeometry(0.082, 0.092, 0.24, 7));
     const tSeg2 = new THREE.Mesh(tSeg2Geo, creamMat);
     tSeg2.position.set(0, 0.11, 0);
     this.tailMid.add(tSeg2);
 
-    const tBand2Geo = this._trackGeo(new THREE.CylinderGeometry(0.086, 0.088, 0.11, 7));
+    const tBand2Geo = this._trackGeo(new THREE.CylinderGeometry(0.086, 0.089, 0.11, 7));
     const tBand2 = new THREE.Mesh(tBand2Geo, caramelMat);
     tBand2.position.set(0, 0.14, 0);
     this.tailMid.add(tBand2);
 
     this.tailTip = new THREE.Group();
-    this.tailTip.position.set(0, 0.22, 0);
+    this.tailTip.position.set(0, 0.21, 0);
     this.tailTip.rotation.x = 0.08;
     this.tailMid.add(this.tailTip);
+
+    // Smooth ball joint between tail segment 2 & tip
+    const tJoint2Geo = this._trackGeo(new THREE.SphereGeometry(0.085, 7, 6));
+    const tJoint2 = new THREE.Mesh(tJoint2Geo, creamMat);
+    this.tailTip.add(tJoint2);
 
     const tTipGeo = this._trackGeo(new THREE.SphereGeometry(0.092, 7, 6));
     const tTip = new THREE.Mesh(tTipGeo, caramelMat);
@@ -664,8 +681,8 @@ export class SnowCatCompanion {
       }
     });
 
-    // Invisible generous hitbox sphere for effortless tapping/clicking & scruff-dragging on mobile & desktop
-    const hitGeo = this._trackGeo(new THREE.SphereGeometry(0.95, 8, 6));
+    // Invisible generous hitbox sphere so even at 1/2 mascot size tapping & dragging on mobile is effortless
+    const hitGeo = this._trackGeo(new THREE.SphereGeometry(1.25, 8, 6));
     const hitMat = this._trackMat(new THREE.MeshBasicMaterial({ visible: false }));
     this.hitProxy = new THREE.Mesh(hitGeo, hitMat);
     this.hitProxy.position.set(0, 0.68, 0.08);
@@ -847,9 +864,9 @@ export class SnowCatCompanion {
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const halfH = Math.tan(vFovRad * 0.5) * dist;
     const halfW = halfH * this.camera.aspect;
-    // Account for the cat's plush body + tail + scarf radius (~1.1 world units) so it never clips edges
-    const xMargin = Math.max(1.15, halfW * 0.18);
-    const xLimit = Math.max(0.45, Math.min(7.8, halfW - xMargin));
+    // Account for compact 1/2 mascot radius (~0.6 world units) so it strolls freely without clipping edges
+    const xMargin = Math.max(0.68, halfW * 0.14);
+    const xLimit = Math.max(0.65, Math.min(8.4, halfW - xMargin));
     return { xMin: -xLimit, xMax: xLimit, zMin: -19.2, zMax: -12.6 };
   }
 
@@ -874,7 +891,7 @@ export class SnowCatCompanion {
     const curX = this.root.position.x;
     const curZ = this.root.position.z;
     const spanX = bounds.xMax - bounds.xMin;
-    if (Math.hypot(x - curX, z - curZ) < Math.min(1.8, Math.max(0.7, spanX * 0.6))) {
+    if (Math.hypot(x - curX, z - curZ) < Math.min(1.6, Math.max(0.65, spanX * 0.55))) {
       x = curX > 0 ? bounds.xMin * 0.65 : bounds.xMax * 0.65;
     }
 
@@ -894,7 +911,7 @@ export class SnowCatCompanion {
   }
 
   /**
-   * Projects pointer coordinates onto the elevated scruff-drag plane (y = 1.65)
+   * Projects pointer coordinates onto the elevated scruff-drag plane (y = 1.05)
    * with proper perspective scaling and viewport clamping.
    */
   _screenToDragPoint(clientX, clientY, viewportWidth, viewportHeight) {
@@ -922,7 +939,7 @@ export class SnowCatCompanion {
   }
 
   /**
-   * Spawns crisp sakura-pink pixel-art hearts floating cheerfully above the cat's head.
+   * Spawns crisp sakura-pink pixel-art hearts floating cheerfully above the compact mascot's head.
    */
   _spawnHeartBurst(count = 4) {
     const basePos = this.root.position;
@@ -935,9 +952,9 @@ export class SnowCatCompanion {
       });
       const sprite = new THREE.Sprite(mat);
       sprite.renderOrder = 14;
-      const spreadX = (i - (count - 1) * 0.5) * 0.34 + (Math.random() - 0.5) * 0.14;
-      const spreadZ = (Math.random() - 0.5) * 0.25;
-      const startY = basePos.y + 1.48 + (i % 2) * 0.16;
+      const spreadX = (i - (count - 1) * 0.5) * 0.21 + (Math.random() - 0.5) * 0.09;
+      const spreadZ = (Math.random() - 0.5) * 0.16;
+      const startY = basePos.y + 0.86 + (i % 2) * 0.10;
 
       sprite.position.set(basePos.x + spreadX, startY, basePos.z + spreadZ);
       sprite.scale.setScalar(0.01);
@@ -951,12 +968,12 @@ export class SnowCatCompanion {
         z: basePos.z + spreadZ,
         delay: i * 0.085,
         elapsed: 0,
-        duration: 1.25 + Math.random() * 0.25,
-        riseSpeed: 1.05 + Math.random() * 0.28,
-        swayAmp: 0.16 + Math.random() * 0.08,
-        swayFreq: 3.4 + Math.random() * 1.4,
+        duration: 1.2 + Math.random() * 0.22,
+        riseSpeed: 0.72 + Math.random() * 0.18,
+        swayAmp: 0.10 + Math.random() * 0.05,
+        swayFreq: 3.6 + Math.random() * 1.4,
         phase: Math.random() * Math.PI * 2,
-        maxScale: 0.42 + (i % 2) * 0.09,
+        maxScale: 0.26 + (i % 2) * 0.055,
       });
     }
   }
@@ -974,9 +991,9 @@ export class SnowCatCompanion {
 
     const pt = this._screenToDragPoint(clientX, clientY, viewportWidth, viewportHeight);
     if (pt) {
-      this.targetLiftPos.set(pt.x, 1.65, pt.z);
+      this.targetLiftPos.set(pt.x, 1.05, pt.z);
     } else {
-      this.targetLiftPos.set(this.root.position.x, 1.65, this.root.position.z);
+      this.targetLiftPos.set(this.root.position.x, 1.05, this.root.position.z);
     }
   }
 
@@ -987,7 +1004,7 @@ export class SnowCatCompanion {
     if (this.state !== 'held') return;
     const pt = this._screenToDragPoint(clientX, clientY, viewportWidth, viewportHeight);
     if (pt) {
-      this.targetLiftPos.set(pt.x, 1.65, pt.z);
+      this.targetLiftPos.set(pt.x, 1.05, pt.z);
     }
   }
 
@@ -997,7 +1014,7 @@ export class SnowCatCompanion {
   endScruffDrag(onLand) {
     if (this.state !== 'held') return;
     this.state = 'falling';
-    this.fallVy = -1.2;
+    this.fallVy = -0.9;
     this.onLandCallback = typeof onLand === 'function' ? onLand : null;
   }
 
@@ -1013,21 +1030,21 @@ export class SnowCatCompanion {
     const meshes = [];
     for (let i = 0; i < 8; i++) {
       const m = new THREE.Mesh(this.puffGeo, puffMat);
-      m.position.set(cx, 0.08, cz);
+      m.position.set(cx, 0.05, cz);
       m.renderOrder = 8;
       this.scene.add(m);
       const angle = (i / 8) * Math.PI * 2 + 0.2;
-      const speed = 0.55 + (i % 3) * 0.20;
+      const speed = 0.36 + (i % 3) * 0.14;
       meshes.push({
         mesh: m,
         cx,
         cz,
         vx: Math.cos(angle) * speed,
-        vy: 0.65 + (i % 2) * 0.28,
+        vy: 0.45 + (i % 2) * 0.20,
         vz: Math.sin(angle) * speed,
       });
     }
-    this.activePuffs.push({ mat: puffMat, meshes, elapsed: 0, duration: 0.42 });
+    this.activePuffs.push({ mat: puffMat, meshes, elapsed: 0, duration: 0.38 });
   }
 
   /**
@@ -1079,7 +1096,7 @@ export class SnowCatCompanion {
 
         this.root.position.x += Math.sin(this.yaw) * step;
         this.root.position.z += Math.cos(this.yaw) * step;
-        this.walkPhase += safeDt * 9.2 * speedFactor;
+        this.walkPhase += safeDt * 11.2 * speedFactor;
       }
     } else if (this.state === 'petted') {
       this.stateTimer -= safeDt;
@@ -1286,12 +1303,12 @@ export class SnowCatCompanion {
 
     // 8. Ground Contact Shadow (always pinned on snow y = 0.014, scales & softens with height!)
     const h = Math.max(0, this.root.position.y);
-    const heightScale = clamp(1.0 - h * 0.22, 0.54, 1.08);
-    const shadowOffset = 0.14 + h * 0.16;
+    const heightScale = clamp(1.0 - h * 0.28, 0.50, 1.08);
+    const shadowOffset = 0.07 + h * 0.14;
     this.shadowMesh.position.set(this.root.position.x + shadowOffset, 0.014, this.root.position.z + shadowOffset);
     this.shadowMesh.rotation.y = this.yaw;
     this.shadowMesh.scale.set(1.08 * heightScale * squashX, 1.0, 1.32 * heightScale * squashZ);
-    this.shadowMat.opacity = clamp(0.27 - h * 0.08, 0.11, 0.30);
+    this.shadowMat.opacity = clamp(0.27 - h * 0.11, 0.10, 0.30);
 
     // 9. Update floating sakura-pink pixel hearts
     for (let i = this.activeHearts.length - 1; i >= 0; i--) {
