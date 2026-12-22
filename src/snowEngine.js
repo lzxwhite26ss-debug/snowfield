@@ -3,11 +3,42 @@ import * as THREE from 'three';
 const FBO_SIZE = 2048;
 const MAX_STAMPS_PER_BATCH = 512;
 
-// World-space interactive snowfield bounds (calibrated for 15%-20% sky and ~1/2.5 far-to-near scale)
+// Shader tool IDs passed in aStampMeta.x
+export const STAMP_TOOLS = {
+  FINGER: 0,
+  MITTEN: 1,
+  TWIG: 2,
+  CAT_PAW: 3,
+  DOG_PAW: 4,
+  PAW_DRAG: 5,
+  PIGEON_STAMP: 6,
+  ERASER: 7,
+  SCULPTURE_BASE: 8,
+};
+
+// Hardware blend modes preserving exact chronological order
+export const STAMP_BLEND = {
+  MAX: 0,    // Continuous drag grooves (no beading / no over-deepening)
+  SCREEN: 1, // Discrete paw / pigeon stamps (overlapping stamps merge & deepen naturally)
+  ERASE: 2,  // Partial restoration toward flat snow (requires back-and-forth wiping)
+};
+
+// Calibrated perspective camera:
+// - FOV 30deg, pitch 35deg down, height 12.5
+// - Upper ~18% sky fading softly to horizon (z = -26.5)
+// - Near-to-far perspective ratio ~1.8 : 1 so foreground finger strokes are ~2/3 of Phase 1
+//   (comfortable for writing!) while far strokes keep the same crisp readability.
+const CAMERA_CONFIG = {
+  fov: 30,
+  height: 12.5,
+  pitchDeg: 35,
+};
+
+// High-density interactive FBO world bounds (2048x2048 over 42 x 18 units = ultra-crisp paw toes!)
 export const SNOW_BOUNDS = {
-  width: 56.0,
-  zMin: -34.0,
-  zMax: -7.2,
+  width: 42.0,
+  zMin: -27.5,
+  zMax: -9.5,
   get depth() {
     return this.zMax - this.zMin;
   },
@@ -17,16 +48,6 @@ export const SNOW_BOUNDS = {
   get xMax() {
     return this.width * 0.5;
   },
-};
-
-// Camera calibration:
-// - Position (0, 10, 0), pitch 30deg down, FOV 40deg
-// - Far horizon (z = -33.2) sits at ~17.7% from top of viewport
-// - Perspective scale ratio from near bottom (z = -8.4) to far snow (z = -31.8) is ~1 : 2.55
-const CAMERA_CONFIG = {
-  fov: 40,
-  height: 10.0,
-  pitchDeg: 30,
 };
 
 const SKY_VERTEX_SHADER = /* glsl */ `
@@ -48,7 +69,7 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   }
 
   void main() {
-    // Upper ~18% of screen is misty pale blue-gray sky fading softly into horizon haze
+    // Upper ~18% misty pale blue-gray winter morning sky
     float skyT = smoothstep(0.76, 1.0, vUv.y);
     float upperMist = smoothstep(0.84, 1.0, vUv.y);
 
@@ -59,12 +80,12 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     vec3 col = mix(horizonColor, midSkyColor, skyT);
     col = mix(col, zenithColor, upperMist * 0.85);
 
-    // Subtle soft atmospheric cloud veil near the upper sky
+    // Subtle soft atmospheric cloud veil
     float veil = sin(vUv.x * 5.2 + 0.7) * 0.5 + 0.5;
     float veilMask = smoothstep(0.80, 0.96, vUv.y) * (1.0 - smoothstep(0.95, 1.0, vUv.y));
     col += vec3(0.014, 0.016, 0.020) * veil * veilMask;
 
-    // Gentle retro pixel-grain dither to eliminate gradient banding
+    // Gentle retro pixel-grain dither
     vec2 pixelCoord = floor(gl_FragCoord.xy * 0.5);
     float dither = (hash12(pixelCoord) - 0.5) * 0.012;
     col += dither;
@@ -77,8 +98,8 @@ const STAMP_VERTEX_SHADER = /* glsl */ `
   attribute vec4 aStampData; // xy = worldXZ, z = radius, w = pressure
   attribute vec4 aStampMeta; // x = toolId, y = angle, z = seed, w = extra
 
-  uniform vec2 uFieldOrigin; // (xMin, zMin)
-  uniform vec2 uFieldSize;   // (width, depth)
+  uniform vec2 uFieldOrigin;
+  uniform vec2 uFieldSize;
 
   varying vec2 vWorldPos;
   varying vec2 vCenter;
@@ -89,8 +110,8 @@ const STAMP_VERTEX_SHADER = /* glsl */ `
   void main() {
     vec2 center = aStampData.xy;
     float radius = aStampData.z;
-    // Pad quad generously to accommodate outer snow rim & scattered crumbs
-    float quadHalf = radius * 2.25;
+    // Generous quad padding to accommodate outer snow rim, claws, and crumbs
+    float quadHalf = radius * 2.15;
 
     vec2 worldPos = center + position.xy * (quadHalf * 2.0);
     vec2 uv = (worldPos - uFieldOrigin) / uFieldSize;
@@ -121,40 +142,285 @@ const STAMP_FRAGMENT_SHADER = /* glsl */ `
     return fract(p.x * p.y);
   }
 
+  // Polynomial smooth minimum for organic fused snow pads & pigeon curves
+  float smin(float a, float b, float k) {
+    float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+    return mix(b, a, h) - k * h * (1.0 - h);
+  }
+
+  vec2 rot2(vec2 p, float a) {
+    float c = cos(a);
+    float s = sin(a);
+    return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+  }
+
+  // Rotated ellipse distance approximation (negative inside, 0 on boundary)
+  float sdEllipse(vec2 p, vec2 center, vec2 radii, float angle) {
+    vec2 d = rot2(p - center, angle);
+    vec2 q = d / radii;
+    float lenQ = length(q);
+    return (lenQ - 1.0) * min(radii.x, radii.y);
+  }
+
+  float sdCircle(vec2 p, vec2 center, float r) {
+    return length(p - center) - r;
+  }
+
+  float sdSegment(vec2 p, vec2 a, vec2 b, float r) {
+    vec2 pa = p - a;
+    vec2 ba = b - a;
+    float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
+    return length(pa - ba * h) - r;
+  }
+
+  float sdTriangle(vec2 p, vec2 p0, vec2 p1, vec2 p2) {
+    vec2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;
+    vec2 v0 = p - p0, v1 = p - p1, v2 = p - p2;
+    vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+    vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+    vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+    float s = sign(e0.x * e2.y - e0.y * e2.x);
+    vec2 d = min(
+      min(
+        vec2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+        vec2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))
+      ),
+      vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x))
+    );
+    return -sqrt(d.x) * sign(d.y);
+  }
+
   void main() {
-    // World-locked micro pixel grid for crisp, stair-stepped jagged snow edges
-    const float PIXEL_CELL = 0.068;
-    vec2 cellId = floor(vWorldPos / PIXEL_CELL);
-    vec2 snappedWorld = (cellId + 0.5) * PIXEL_CELL;
+    int toolId = int(vMeta.x + 0.5);
 
-    // Slight blend of snapped coordinates with continuous radial feel so curves stay organic yet pixelated
-    vec2 delta = snappedWorld - vCenter;
-    float dist = length(delta) / max(vRadius, 0.001);
+    // Local coordinates q: +x right, +y UP toward horizon (-worldZ)
+    vec2 q = vec2(vWorldPos.x - vCenter.x, -(vWorldPos.y - vCenter.y)) / max(vRadius, 0.0005);
 
-    if (dist > 2.2) {
-      discard;
+    // === TOOL 7: ERASER (Smooth partial snow restoration via alpha blending) ===
+    if (toolId == 7) {
+      float r = length(q);
+      if (r > 1.25) discard;
+      // Soft Gaussian-like brush falloff so a single pass partially fills marks
+      float falloff = smoothstep(1.15, 0.05, r);
+      falloff = falloff * falloff;
+      float alpha = clamp(falloff * vPressure, 0.0, 0.45);
+      gl_FragColor = vec4(0.0, 0.0, 0.0, alpha);
+      return;
     }
 
-    float cellNoise = hash21(cellId);
-    float coarseCellNoise = hash21(floor(vWorldPos / (PIXEL_CELL * 1.6)) + 19.7);
+    // === TOOL 8: SCULPTURE BASE IMPRINT (Subtle contact press beneath snow sculptures) ===
+    if (toolId == 8) {
+      float d = length(vec2(q.x * 0.72, q.y * 1.15));
+      if (d > 1.8) discard;
+      float depth = smoothstep(1.05, 0.25, d) * 0.26 * vPressure;
+      float rim = smoothstep(0.72, 1.12, d) * (1.0 - smoothstep(1.12, 1.65, d)) * 0.42 * vPressure;
+      gl_FragColor = vec4(depth, rim, rim * 0.4, 1.0);
+      return;
+    }
 
-    // Jagged pixel edge perturbation anchored in world space (zero swimming)
-    float edgeJitter = (cellNoise - 0.5) * 0.26 + (coarseCellNoise - 0.5) * 0.14;
+    // === TOOL 3: CAT PAW (Hero sculpted impression: plump main pad + 4 independent toe pits) ===
+    if (toolId == 3) {
+      if (length(q) > 1.55) discard;
+
+      // Subtle world-locked grain for realistic outer snow crumbs while keeping inner walls smooth
+      float crumbCell = 0.036;
+      vec2 cId = floor(vWorldPos / crumbCell);
+      float cHash = hash21(cId);
+      float cHash2 = hash21(cId + vec2(37.2, 19.4));
+
+      // Plump trilobed / heart-rounded feline metacarpal main pad
+      float dMainTop = sdEllipse(q, vec2(0.0, -0.14), vec2(0.24, 0.21), 0.0);
+      float dMainL   = sdCircle(q, vec2(-0.20, -0.35), 0.205);
+      float dMainR   = sdCircle(q, vec2( 0.20, -0.35), 0.205);
+      float dMain    = smin(dMainTop, smin(dMainL, dMainR, 0.12), 0.14);
+
+      // 4 independent toe pits with distinct sizes, heights, and natural arc (pointing UP +y)
+      float dToe0 = sdEllipse(q, vec2(-0.56,  0.14), vec2(0.135, 0.185),  0.40); // outer-left
+      float dToe1 = sdEllipse(q, vec2(-0.21,  0.49), vec2(0.148, 0.215),  0.14); // inner-left
+      float dToe2 = sdEllipse(q, vec2( 0.20,  0.53), vec2(0.155, 0.225), -0.12); // inner-right (deepest)
+      float dToe3 = sdEllipse(q, vec2( 0.56,  0.18), vec2(0.138, 0.192), -0.38); // outer-right
+
+      // Smooth curved bowl depth per pad so inner walls catch soft shaded gradients
+      float mainDepth = smoothstep(0.03, -0.22, dMain) * (0.64 + 0.14 * smoothstep(-0.08, -0.26, dMain));
+      float toe0Depth = smoothstep(0.025, -0.14, dToe0) * 0.62;
+      float toe1Depth = smoothstep(0.025, -0.16, dToe1) * 0.74;
+      float toe2Depth = smoothstep(0.025, -0.17, dToe2) * 0.79;
+      float toe3Depth = smoothstep(0.025, -0.15, dToe3) * 0.65;
+
+      // Subtle micro organic snow variation inside pads
+      float microGrain = (hash21(floor(vWorldPos / 0.024)) - 0.5) * 0.03;
+      float depth = max(mainDepth, max(max(toe0Depth, toe1Depth), max(toe2Depth, toe3Depth)));
+      depth = clamp((depth + microGrain * step(0.04, depth)) * vPressure, 0.0, 1.0);
+
+      // Combined outer distance for pushed-up snow rim & scattered fine crumbs
+      float dAll = min(dMain, min(min(dToe0, dToe1), min(dToe2, dToe3)));
+      float rimBand = smoothstep(-0.02, 0.07, dAll) * (1.0 - smoothstep(0.08, 0.26, dAll));
+      float rim = clamp(rimBand * (0.58 + 0.42 * cHash) * 0.82 * vPressure, 0.0, 1.0);
+
+      float crumbBand = smoothstep(0.02, 0.11, dAll) * (1.0 - smoothstep(0.14, 0.34, dAll));
+      float clumps = clamp(crumbBand * step(0.54, cHash2) * (0.55 + 0.45 * cHash) * vPressure, 0.0, 1.0);
+
+      gl_FragColor = vec4(depth, rim, clumps, 1.0);
+      return;
+    }
+
+    // === TOOL 4: DOG PAW (Larger, wider, deeper, sharper canine impression + subtle claw tips) ===
+    if (toolId == 4) {
+      if (length(q) > 1.65) discard;
+
+      float crumbCell = 0.042;
+      vec2 cId = floor(vWorldPos / crumbCell);
+      float cHash = hash21(cId);
+      float cHash2 = hash21(cId + vec2(61.7, 23.1));
+
+      // Broad, sturdy canine metacarpal pad (wider base, prominent central peak)
+      float dMainTop = sdEllipse(q, vec2(0.0, -0.12), vec2(0.25, 0.24), 0.0);
+      float dMainL   = sdCircle(q, vec2(-0.24, -0.37), 0.22);
+      float dMainR   = sdCircle(q, vec2( 0.24, -0.37), 0.22);
+      float dMain    = smin(dMainTop, smin(dMainL, dMainR, 0.10), 0.11);
+
+      // 4 bold, wide, deeply pressed oval canine toes
+      float dToe0 = sdEllipse(q, vec2(-0.57,  0.10), vec2(0.148, 0.225),  0.34);
+      float dToe1 = sdEllipse(q, vec2(-0.20,  0.46), vec2(0.162, 0.250),  0.10);
+      float dToe2 = sdEllipse(q, vec2( 0.20,  0.46), vec2(0.162, 0.250), -0.10);
+      float dToe3 = sdEllipse(q, vec2( 0.57,  0.10), vec2(0.148, 0.225), -0.34);
+
+      // Distinct tiny claw-tip indentations just ahead of each canine toe!
+      float dClaw0 = sdEllipse(q, vec2(-0.69,  0.37), vec2(0.042, 0.072),  0.34);
+      float dClaw1 = sdEllipse(q, vec2(-0.23,  0.77), vec2(0.044, 0.078),  0.10);
+      float dClaw2 = sdEllipse(q, vec2( 0.23,  0.77), vec2(0.044, 0.078), -0.10);
+      float dClaw3 = sdEllipse(q, vec2( 0.69,  0.37), vec2(0.042, 0.072), -0.34);
+      float dClaws = min(min(dClaw0, dClaw1), min(dClaw2, dClaw3));
+
+      // Deeper, sharper canine indentation profile
+      float mainDepth = smoothstep(0.03, -0.19, dMain) * (0.76 + 0.14 * smoothstep(-0.06, -0.24, dMain));
+      float toe0Depth = smoothstep(0.025, -0.14, dToe0) * 0.78;
+      float toe1Depth = smoothstep(0.025, -0.15, dToe1) * 0.88;
+      float toe2Depth = smoothstep(0.025, -0.15, dToe2) * 0.88;
+      float toe3Depth = smoothstep(0.025, -0.14, dToe3) * 0.78;
+      float clawDepth = smoothstep(0.02, -0.045, dClaws) * 0.56;
+
+      float depth = max(mainDepth, max(max(toe0Depth, toe1Depth), max(max(toe2Depth, toe3Depth), clawDepth)));
+      depth = clamp(depth * vPressure, 0.0, 1.0);
+
+      float dAll = min(min(dMain, dClaws), min(min(dToe0, dToe1), min(dToe2, dToe3)));
+      float rimBand = smoothstep(-0.02, 0.08, dAll) * (1.0 - smoothstep(0.09, 0.29, dAll));
+      float rim = clamp(rimBand * (0.55 + 0.45 * cHash) * 0.94 * vPressure, 0.0, 1.0);
+
+      float crumbBand = smoothstep(0.02, 0.12, dAll) * (1.0 - smoothstep(0.16, 0.38, dAll));
+      float clumps = clamp(crumbBand * step(0.50, cHash2) * (0.55 + 0.45 * cHash) * vPressure, 0.0, 1.0);
+
+      gl_FragColor = vec4(depth, rim, clumps, 1.0);
+      return;
+    }
+
+    // === TOOL 6: PIGEON BAS-RELIEF STAMP (Shallow concave pigeon silhouette with subtle wing relief) ===
+    if (toolId == 6) {
+      if (length(q) > 1.55) discard;
+
+      float crumbCell = 0.036;
+      vec2 cId = floor(vWorldPos / crumbCell);
+      float cHash = hash21(cId);
+
+      // Cute perched profile pigeon facing left
+      float dBody   = sdEllipse(q, vec2( 0.02, -0.10), vec2(0.46, 0.30), -0.18);
+      float dChest  = sdCircle(q,  vec2(-0.24, -0.02), 0.24);
+      float dNeck   = sdSegment(q, vec2(-0.25,  0.12), vec2(-0.34, 0.38), 0.13);
+      float dHead   = sdCircle(q,  vec2(-0.36,  0.46), 0.175);
+      float dBeak   = sdTriangle(q, vec2(-0.50, 0.50), vec2(-0.69, 0.43), vec2(-0.50, 0.39));
+      float dTail   = sdTriangle(q, vec2( 0.30, -0.08), vec2( 0.80, -0.34), vec2( 0.66, -0.46));
+      float dTail2  = sdSegment(q,  vec2( 0.32, -0.14), vec2( 0.72, -0.36), 0.085);
+      float dLegs   = min(
+        sdSegment(q, vec2(-0.06, -0.36), vec2(-0.10, -0.58), 0.035),
+        sdSegment(q, vec2( 0.10, -0.36), vec2( 0.08, -0.58), 0.035)
+      );
+
+      float dPigeon = smin(dBody, dChest, 0.12);
+      dPigeon = smin(dPigeon, dNeck, 0.08);
+      dPigeon = smin(dPigeon, dHead, 0.06);
+      dPigeon = min(dPigeon, dBeak);
+      dPigeon = smin(dPigeon, min(dTail, dTail2), 0.07);
+      dPigeon = min(dPigeon, dLegs);
+
+      // Subtle inner bas-relief details (slightly shallower sculpted wing & eye dot)
+      float dWing = sdEllipse(q, vec2(0.08, -0.04), vec2(0.28, 0.15), -0.26);
+      float wingRelief = smoothstep(0.03, -0.05, dWing) * 0.16;
+      float dEye = sdCircle(q, vec2(-0.40, 0.49), 0.042);
+      float eyeBump = smoothstep(0.02, -0.02, dEye) * 0.24;
+
+      // Crisp shallow bas-relief depth profile
+      float baseDepth = smoothstep(0.035, -0.07, dPigeon) * 0.64;
+      float depth = clamp((baseDepth - wingRelief - eyeBump) * step(-0.01, baseDepth) * vPressure, 0.0, 1.0);
+
+      float rimBand = smoothstep(-0.01, 0.07, dPigeon) * (1.0 - smoothstep(0.08, 0.24, dPigeon));
+      float rim = clamp(rimBand * (0.62 + 0.38 * cHash) * 0.72 * vPressure, 0.0, 1.0);
+
+      float crumbBand = smoothstep(0.02, 0.10, dPigeon) * (1.0 - smoothstep(0.12, 0.28, dPigeon));
+      float clumps = clamp(crumbBand * step(0.60, hash21(cId + 19.3)) * 0.7 * vPressure, 0.0, 1.0);
+
+      gl_FragColor = vec4(depth, rim, clumps, 1.0);
+      return;
+    }
+
+    // === CONTINUOUS DRAG TOOLS: FINGER (0), MITTEN (1), TWIG (2), PAW DRAG (5) ===
+    float pixelCell = 0.052;
+    float jitterAmp = 0.24;
+    float wallInner = 0.50;
+    float wallOuter = 1.04;
+    float cupStrength = 0.28;
+    float depthScale = 0.96;
+    float rimScale = 0.88;
+
+    if (toolId == 1) {
+      // Mitten finger: gentler sloped edges, smoother soft silhouette
+      pixelCell = 0.054;
+      jitterAmp = 0.13;
+      wallInner = 0.30;
+      wallOuter = 1.12;
+      cupStrength = 0.34;
+      depthScale = 0.88;
+      rimScale = 0.78;
+    } else if (toolId == 2) {
+      // Twig: finest crisp delicate line for writing & sketching
+      pixelCell = 0.034;
+      jitterAmp = 0.20;
+      wallInner = 0.45;
+      wallOuter = 1.02;
+      cupStrength = 0.24;
+      depthScale = 0.92;
+      rimScale = 0.74;
+    } else if (toolId == 5) {
+      // Cat/Dog paw drag: wide flat-bottomed plowed groove
+      pixelCell = 0.052;
+      jitterAmp = 0.18;
+      wallInner = 0.72; // Wide flat trough floor
+      wallOuter = 1.06;
+      cupStrength = 0.10;
+      depthScale = 0.82;
+      rimScale = 0.96;
+    }
+
+    vec2 cellId = floor(vWorldPos / pixelCell);
+    vec2 snappedWorld = (cellId + 0.5) * pixelCell;
+    float dist = length(snappedWorld - vCenter) / max(vRadius, 0.001);
+
+    if (dist > 2.1) discard;
+
+    float cellNoise = hash21(cellId);
+    float coarseCellNoise = hash21(floor(vWorldPos / (pixelCell * 1.6)) + 19.7);
+    float edgeJitter = (cellNoise - 0.5) * jitterAmp + (coarseCellNoise - 0.5) * (jitterAmp * 0.5);
     float jaggedDist = dist + edgeJitter;
 
-    // R channel: carved groove depth (bright cupped floor + crisp pixel-stepped walls)
-    float wallMask = smoothstep(1.04, 0.52, jaggedDist);
-    float cupProfile = 0.72 + 0.28 * clamp(1.0 - jaggedDist * jaggedDist * 0.85, 0.0, 1.0);
-    float depth = clamp(wallMask * cupProfile * vPressure, 0.0, 1.0);
+    float wallMask = smoothstep(wallOuter, wallInner, jaggedDist);
+    float cupProfile = (1.0 - cupStrength) + cupStrength * clamp(1.0 - jaggedDist * jaggedDist * 0.85, 0.0, 1.0);
+    float depth = clamp(wallMask * cupProfile * depthScale * vPressure, 0.0, 1.0);
 
-    // G channel: outer raised rim of displaced snow
     float rimInner = smoothstep(0.76, 1.08, jaggedDist);
     float rimOuter = 1.0 - smoothstep(1.12, 1.78, jaggedDist);
     float rimNoise = 0.58 + 0.42 * hash21(cellId + vec2(31.4, 17.8));
-    float rim = clamp(rimInner * rimOuter * rimNoise * 0.92 * vPressure, 0.0, 1.0);
+    float rim = clamp(rimInner * rimOuter * rimNoise * rimScale * vPressure, 0.0, 1.0);
 
-    // B channel: fine pushed-aside snow crumbs/granules scattered along the outer border
-    float crumbBand = smoothstep(0.88, 1.15, dist) * (1.0 - smoothstep(1.30, 2.02, dist));
+    float crumbBand = smoothstep(0.88, 1.15, dist) * (1.0 - smoothstep(1.30, 2.00, dist));
     float crumbSpark = step(0.56, hash21(cellId + vec2(73.1, 11.9)));
     float crumbVar = 0.5 + 0.5 * hash21(cellId + vec2(9.2, 53.6));
     float clumps = clamp(crumbBand * crumbSpark * crumbVar * vPressure, 0.0, 1.0);
@@ -211,14 +477,12 @@ const SNOW_FRAGMENT_SHADER = /* glsl */ `
     float depth = s.r;
     float rim = s.g;
     float clumps = s.b;
-    // Grooves cut cleanly through previously raised snow rims
     float effectiveRim = rim * (1.0 - smoothstep(0.08, 0.36, depth));
     float effectiveClumps = clumps * (1.0 - smoothstep(0.06, 0.28, depth));
     return effectiveRim * 0.28 + effectiveClumps * 0.10 - depth * 1.05;
   }
 
   void main() {
-    // Check if inside the interactive FBO bounds
     float inBounds =
       step(0.0, vSnowUv.x) * step(vSnowUv.x, 1.0) *
       step(0.0, vSnowUv.y) * step(vSnowUv.y, 1.0);
@@ -232,12 +496,12 @@ const SNOW_FRAGMENT_SHADER = /* glsl */ `
     float effectiveRim = rawRim * (1.0 - smoothstep(0.08, 0.36, depth));
     float effectiveClumps = rawClumps * (1.0 - smoothstep(0.06, 0.28, depth));
 
-    // Distance factor: 0 near bottom (foreground), 1 near horizon (background)
-    float distFactor = clamp((-vWorldPos.z - 8.2) / 25.5, 0.0, 1.0);
+    // Distance factor: 0 near bottom foreground, 1 near far horizon
+    float distFactor = clamp((-vWorldPos.z - 10.2) / 16.8, 0.0, 1.0);
 
-    // Multi-scale finite differences in isotropic world space for crisp pixel-stepped + smooth normals
-    float epsFine = 0.052;
-    float epsWide = 0.125;
+    // Finer isotropic finite-difference steps so delicate cat paw toes & twigs resolve razor-sharp
+    float epsFine = 0.032;
+    float epsWide = 0.082;
 
     vec2 stepFineX = vec2(epsFine / uFieldSize.x, 0.0);
     vec2 stepFineZ = vec2(0.0, epsFine / uFieldSize.y);
@@ -254,105 +518,95 @@ const SNOW_FRAGMENT_SHADER = /* glsl */ `
     float hD2 = sampleEffectiveHeight(uv - stepWideZ);
     float hU2 = sampleEffectiveHeight(uv + stepWideZ);
 
-    float dhdx = ((hR1 - hL1) / (2.0 * epsFine)) * 0.62 + ((hR2 - hL2) / (2.0 * epsWide)) * 0.38;
-    float dhdz = ((hU1 - hD1) / (2.0 * epsFine)) * 0.62 + ((hU2 - hD2) / (2.0 * epsWide)) * 0.38;
+    float dhdx = ((hR1 - hL1) / (2.0 * epsFine)) * 0.65 + ((hR2 - hL2) / (2.0 * epsWide)) * 0.35;
+    float dhdz = ((hU1 - hD1) / (2.0 * epsFine)) * 0.65 + ((hU2 - hD2) / (2.0 * epsWide)) * 0.35;
 
     dhdx *= inBounds;
     dhdz *= inBounds;
 
-    // Amplify groove normal contrast slightly so shallow & distant marks read clearly
-    float normalStrength = mix(0.46, 0.56, distFactor);
+    float normalStrength = mix(0.42, 0.54, distFactor);
     vec3 N = normalize(vec3(-dhdx * normalStrength, 1.0, -dhdz * normalStrength));
 
-    // Soft winter morning directional light from upper-left (matches bottom-right hand shadow)
+    // Winter morning directional sun from upper-left (consistent with 3D hand & sculpture shadows)
     vec3 L = normalize(vec3(-0.62, 0.68, -0.38));
     float ndotl = dot(N, L);
     float flatNdotL = L.y;
     float lightDelta = ndotl - flatNdotL;
 
-    // Base winter morning snowfield palette (~#E6EAF1, low saturation)
-    vec3 snowNear = vec3(0.906, 0.922, 0.949); // #E7EBF2
-    vec3 snowFar  = vec3(0.878, 0.902, 0.937); // #E0E6EF
+    // Cool gray-white snowfield base (~#E6EAF1)
+    vec3 snowNear = vec3(0.906, 0.922, 0.949);
+    vec3 snowFar  = vec3(0.878, 0.902, 0.937);
     vec3 baseColor = mix(snowNear, snowFar, distFactor * 0.8);
 
-    // Subtle broad snowdrift tonal undulation so untouched snow feels serene & tactile
-    float broadDrift = valueNoise(vWorldPos.xz * 0.16 + vec2(3.1, 7.4));
+    // Subtle broad snowdrift undulation
+    float broadDrift = valueNoise(vWorldPos.xz * 0.22 + vec2(3.1, 7.4));
     baseColor += (broadDrift - 0.5) * vec3(0.020, 0.018, 0.014) * (1.0 - distFactor * 0.45);
 
-    // World-space snow grain (larger particles near bottom foreground, finer in distance)
-    vec2 grainCellCoarse = floor(vWorldPos.xz / 0.072);
-    vec2 grainCellFine   = floor(vWorldPos.xz / 0.036);
+    // Perspective-graded world-space snow grain (larger particles near bottom, finer in distance)
+    vec2 grainCellCoarse = floor(vWorldPos.xz / 0.056);
+    vec2 grainCellFine   = floor(vWorldPos.xz / 0.028);
     float gCoarse = hash21(grainCellCoarse) - 0.5;
     float gFine   = hash21(grainCellFine + 41.3) - 0.5;
 
-    // Fade very fine grain slightly in far distance to keep horizon clean and calm
     float grainFade = 1.0 - distFactor * 0.52;
-    float grainVal = gCoarse * 0.034 + gFine * 0.020 * grainFade;
-    // Slight cool-blue tint in dark grain specks, warm-white in bright specks
+    float grainVal = gCoarse * 0.032 + gFine * 0.019 * grainFade;
     vec3 grainTint = mix(vec3(0.84, 0.88, 0.95), vec3(1.0, 1.0, 1.0), step(0.0, grainVal));
     baseColor = mix(baseColor, baseColor + grainVal * grainTint * 1.15, 0.92);
 
-    // Sparse pure-white ice crystal sparkles scattered across the snowfield
-    vec2 sparkleGrid = vWorldPos.xz / 0.088;
+    // Sparse twinkling pure-white ice crystal sparkles
+    vec2 sparkleGrid = vWorldPos.xz / 0.072;
     vec2 sparkleCell = floor(sparkleGrid);
     vec2 sparkleLocal = fract(sparkleGrid) - 0.5;
     float sparkleHash = hash21(sparkleCell + vec2(17.1, 89.4));
     float sparklePhase = hash21(sparkleCell + vec2(51.7, 13.2)) * 6.28318;
     float twinkle = 0.65 + 0.35 * sin(uTime * 1.15 + sparklePhase);
     float isSparkle = step(0.985, sparkleHash);
-    // Crisp tiny pixel-diamond shape inside the cell
     float sparkleShape = 1.0 - smoothstep(0.20, 0.42, max(abs(sparkleLocal.x), abs(sparkleLocal.y)));
-    float sparkle = isSparkle * sparkleShape * twinkle * (1.0 - distFactor * 0.38) * (1.0 - depth * 0.45);
+    float sparkle = isSparkle * sparkleShape * twinkle * (1.0 - distFactor * 0.36) * (1.0 - depth * 0.45);
     baseColor = mix(baseColor, vec3(1.0, 1.0, 1.0), sparkle * 0.96);
 
-    // === Carved Groove & Displaced Snow Shading ===
-    vec3 shadowColor    = vec3(0.576, 0.655, 0.761); // Soft cool blue-gray shadow (#93A7C2)
-    vec3 rimShadowColor = vec3(0.675, 0.737, 0.824); // Lighter outer rim shadow (#ACBCD2)
-    vec3 troughFloorCol = vec3(0.961, 0.974, 0.994); // Luminous compacted groove bottom (#F5F8FD)
-    vec3 rimLitColor    = vec3(0.955, 0.969, 0.990); // Sun-catching pushed snow crest
+    // === Carved Depression, Paw Pit & Rim Shading ===
+    vec3 shadowColor    = vec3(0.568, 0.648, 0.758); // Soft blue-gray inner shadow
+    vec3 rimShadowColor = vec3(0.675, 0.737, 0.824); // Gentle outer rim shadow
+    vec3 troughFloorCol = vec3(0.961, 0.974, 0.994); // Luminous compacted groove/pad floor
+    vec3 rimLitColor    = vec3(0.955, 0.969, 0.990); // Sunlit displaced snow crest
 
     vec3 col = baseColor;
 
-    // 1. Brighten compacted groove bottom ("槽底更亮")
-    float floorMask = smoothstep(0.28, 0.82, depth);
-    // Subtle compressed snow texture inside the trough
-    float floorGrain = (hash21(floor(vWorldPos.xz / 0.058) + 9.1) - 0.5) * 0.016;
-    col = mix(col, troughFloorCol + floorGrain, floorMask * 0.88);
+    // 1. Bright compacted trough / pad bottom
+    float floorMask = smoothstep(0.26, 0.78, depth);
+    float floorGrain = (hash21(floor(vWorldPos.xz / 0.044) + 9.1) - 0.5) * 0.015;
+    col = mix(col, troughFloorCol + floorGrain, floorMask * 0.84);
 
-    // 2. Soft blue-gray rim & directional wall shadow ("边缘带蓝灰色柔和阴影")
-    float wallSlope = clamp(length(vec2(dhdx, dhdz)) * 0.55, 0.0, 1.0);
-    float grooveEdgeBand = smoothstep(0.03, 0.32, depth) * (1.0 - smoothstep(0.58, 0.96, depth));
+    // 2. Soft blue-gray inner wall shadow & ambient occlusion
+    float wallSlope = clamp(length(vec2(dhdx, dhdz)) * 0.42, 0.0, 1.0);
+    float grooveEdgeBand = smoothstep(0.03, 0.30, depth) * (1.0 - smoothstep(0.54, 0.94, depth));
 
-    // Directional shadow on light-facing-away slopes (strongest on upper-left wall of groove)
     float dirShadow = clamp(-lightDelta * 2.15, 0.0, 1.0);
-    // Gentle ambient occlusion around the entire groove perimeter so all stroke angles read clearly
-    float edgeAO = grooveEdgeBand * 0.34 + smoothstep(0.04, 0.50, depth) * wallSlope * 0.24;
-    float totalGrooveShadow = clamp(dirShadow * (0.72 * step(0.02, depth) + 0.35 * wallSlope) + edgeAO, 0.0, 0.82);
+    float edgeAO = grooveEdgeBand * 0.32 + smoothstep(0.04, 0.48, depth) * wallSlope * 0.25;
+    float totalGrooveShadow = clamp(dirShadow * (0.76 * step(0.02, depth) + 0.36 * wallSlope) + edgeAO, 0.0, 0.84);
 
-    // Subtle sunlit highlight on lower-right groove lip facing the morning sun
-    float dirLit = clamp(lightDelta * 1.45, 0.0, 1.0);
+    float dirLit = clamp(lightDelta * 1.48, 0.0, 1.0);
     col = mix(col, shadowColor, totalGrooveShadow * (0.78 + 0.14 * distFactor));
-    col = mix(col, vec3(0.985, 0.992, 1.0), dirLit * (grooveEdgeBand * 0.52 + effectiveRim * 0.45));
+    col = mix(col, vec3(0.985, 0.992, 1.0), dirLit * (grooveEdgeBand * 0.54 + effectiveRim * 0.46));
 
-    // 3. Outer pushed-up snow rim & fine scattered crumbs ("压痕外缘略微堆起细碎雪粒")
+    // 3. Raised outer snow rim & fine scattered crumbs
     float rimHighlight = effectiveRim * (0.35 + 0.65 * clamp(0.5 + lightDelta * 1.8, 0.0, 1.0));
     float rimCastShadow = effectiveRim * clamp(-lightDelta * 1.65, 0.0, 1.0);
     col = mix(col, rimLitColor, rimHighlight * 0.62);
     col = mix(col, rimShadowColor, rimCastShadow * 0.52);
 
-    // Crisp granular snow crumbs along the outside of the groove
     float crumbLight = effectiveClumps * (0.65 + 0.35 * clamp(0.5 + lightDelta * 2.0, 0.0, 1.0));
     float crumbMicroShadow = effectiveClumps * (1.0 - clamp(0.5 + lightDelta * 2.5, 0.0, 1.0));
-    col = mix(col, vec3(0.978, 0.988, 1.0), crumbLight * 0.78);
+    col = mix(col, vec3(0.978, 0.988, 1.0), crumbLight * 0.80);
     col = mix(col, rimShadowColor, crumbMicroShadow * 0.38);
 
-    // 4. Horizon atmospheric haze seamlessly blending snowfield into the misty winter sky
-    vec3 horizonMist = vec3(0.863, 0.894, 0.933); // Matches sky horizon (#DCE4EE)
-    float mistAmount = smoothstep(26.2, 33.6, -vWorldPos.z);
-    col = mix(col, horizonMist, mistAmount * 0.95);
+    // 4. Seamless horizon mist dissolve into pale blue-gray sky
+    vec3 horizonMist = vec3(0.863, 0.894, 0.933);
+    float mistAmount = smoothstep(22.0, 27.1, -vWorldPos.z);
+    col = mix(col, horizonMist, mistAmount * 0.96);
 
-    // Soft far-edge alpha dissolve so there is zero polygon seam at the horizon
-    float edgeAlpha = 1.0 - smoothstep(32.8, 33.95, -vWorldPos.z);
+    float edgeAlpha = 1.0 - smoothstep(26.4, 27.45, -vWorldPos.z);
 
     gl_FragColor = vec4(col, edgeAlpha);
   }
@@ -371,26 +625,22 @@ const SNOWFALL_VERTEX_SHADER = /* glsl */ `
   void main() {
     vec3 pos = position;
 
-    // Continuous slow gentle downward drift (wraps seamlessly inside 3D volume)
-    float fallSpan = 15.5;
+    float fallSpan = 16.5;
     float y = mod(pos.y - uTime * aSpeed, fallSpan);
     pos.y = y;
 
-    // Soft morning winter breeze horizontal sway
-    pos.x += sin(uTime * 0.42 + aPhase + y * 0.35) * 0.48;
-    pos.z += cos(uTime * 0.31 + aPhase * 1.3) * 0.22;
+    pos.x += sin(uTime * 0.42 + aPhase + y * 0.35) * 0.42;
+    pos.z += cos(uTime * 0.31 + aPhase * 1.3) * 0.18;
 
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
     float dist = max(-mvPosition.z, 1.0);
 
-    // Perspective-scaled tiny crisp pixel-like snow points
-    float size = (aSize * 26.0 / dist) * uPixelRatio;
-    gl_PointSize = clamp(size, 1.2 * uPixelRatio, 4.8 * uPixelRatio);
+    float size = (aSize * 28.0 / dist) * uPixelRatio;
+    gl_PointSize = clamp(size, 1.2 * uPixelRatio, 4.6 * uPixelRatio);
 
-    // Fade gently near ground & near far horizon mist
     float groundFade = smoothstep(0.0, 1.2, pos.y);
-    float topFade = 1.0 - smoothstep(13.5, 15.5, pos.y);
-    float depthFade = 1.0 - smoothstep(25.0, 35.0, dist);
+    float topFade = 1.0 - smoothstep(14.5, 16.5, pos.y);
+    float depthFade = 1.0 - smoothstep(22.0, 32.0, dist);
     vAlpha = (0.42 + 0.42 * fract(aPhase)) * groundFade * topFade * (0.45 + 0.55 * depthFade);
 
     gl_Position = projectionMatrix * mvPosition;
@@ -402,7 +652,6 @@ const SNOWFALL_FRAGMENT_SHADER = /* glsl */ `
   varying float vAlpha;
 
   void main() {
-    // Crisp soft-edged pixel square snowflake
     vec2 p = abs(gl_PointCoord - 0.5);
     float edge = max(p.x, p.y);
     float mask = 1.0 - smoothstep(0.36, 0.50, edge);
@@ -415,7 +664,6 @@ export class SnowEngine {
   constructor(renderer) {
     this.renderer = renderer;
 
-    // Main 3D scene & calibrated perspective camera
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
       CAMERA_CONFIG.fov,
@@ -424,14 +672,13 @@ export class SnowEngine {
       120
     );
     this._setupCamera();
+    this._setupSceneLights();
 
-    // Raycasting helpers
     this.raycaster = new THREE.Raycaster();
     this.snowPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this._ndc = new THREE.Vector2();
     this._hitPoint = new THREE.Vector3();
 
-    // Offscreen 2048x2048 heightmap FBO (R=depth, G=rim, B=crumbs)
     this.heightRT = new THREE.WebGLRenderTarget(FBO_SIZE, FBO_SIZE, {
       format: THREE.RGBAFormat,
       type: THREE.UnsignedByteType,
@@ -443,16 +690,12 @@ export class SnowEngine {
       stencilBuffer: false,
     });
 
-    // Stamp queue & batched instanced rendering pipeline
     this.pendingStamps = [];
     this._setupStampPipeline();
-
-    // Sky backdrop, snowfield surface mesh, and falling snow particles
     this._setupSky();
     this._setupSnowMesh();
     this._setupSnowfall();
 
-    // Initialize clean untouched snowfield
     this.clearSnow();
   }
 
@@ -462,6 +705,61 @@ export class SnowEngine {
     this.camera.position.set(0, CAMERA_CONFIG.height, 0);
     this.camera.lookAt(0, 0, lookZ);
     this.camera.updateMatrixWorld(true);
+  }
+
+  _setupSceneLights() {
+    // Soft winter morning lighting for 3D snow sculptures placed on the snowfield
+    // Front-upper-left sun keeps cookie-cutter front faces bright gray-white snow
+    // while extruded side edges hold soft cool blue-gray shadow faces.
+    const hemi = new THREE.HemisphereLight(0xffffff, 0xb8cae0, 1.55);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xffffff, 1.25);
+    sun.position.set(-14, 22, 16);
+    this.scene.add(sun);
+
+    const rim = new THREE.DirectionalLight(0xc2d4ea, 0.40);
+    rim.position.set(14, 10, -10);
+    this.scene.add(rim);
+  }
+
+  _createStampMaterial(blendMode) {
+    const config = {
+      vertexShader: STAMP_VERTEX_SHADER,
+      fragmentShader: STAMP_FRAGMENT_SHADER,
+      uniforms: {
+        uFieldOrigin: { value: new THREE.Vector2(SNOW_BOUNDS.xMin, SNOW_BOUNDS.zMin) },
+        uFieldSize: { value: new THREE.Vector2(SNOW_BOUNDS.width, SNOW_BOUNDS.depth) },
+      },
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      blending: THREE.CustomBlending,
+    };
+
+    if (blendMode === STAMP_BLEND.MAX) {
+      config.blendEquation = THREE.MaxEquation;
+      config.blendSrc = THREE.OneFactor;
+      config.blendDst = THREE.OneFactor;
+    } else if (blendMode === STAMP_BLEND.SCREEN) {
+      // Screen blend: out = src + dst * (1 - src) -> overlapping paw prints merge & deepen smoothly!
+      config.blendEquation = THREE.AddEquation;
+      config.blendSrc = THREE.OneFactor;
+      config.blendDst = THREE.OneMinusSrcColorFactor;
+      config.blendEquationAlpha = THREE.MaxEquation;
+      config.blendSrcAlpha = THREE.OneFactor;
+      config.blendDstAlpha = THREE.OneFactor;
+    } else {
+      // Erase blend: out = dst * (1 - src.a) -> gradual multi-swipe recovery to flat snow!
+      config.blendEquation = THREE.AddEquation;
+      config.blendSrc = THREE.SrcAlphaFactor;
+      config.blendDst = THREE.OneMinusSrcAlphaFactor;
+      config.blendEquationAlpha = THREE.AddEquation;
+      config.blendSrcAlpha = THREE.ZeroFactor;
+      config.blendDstAlpha = THREE.OneFactor;
+    }
+
+    return new THREE.ShaderMaterial(config);
   }
 
   _setupStampPipeline() {
@@ -485,25 +783,13 @@ export class SnowEngine {
     instancedGeo.setAttribute('aStampMeta', this.stampMetaAttr);
     instancedGeo.instanceCount = 0;
 
-    this.stampMaterial = new THREE.ShaderMaterial({
-      vertexShader: STAMP_VERTEX_SHADER,
-      fragmentShader: STAMP_FRAGMENT_SHADER,
-      uniforms: {
-        uFieldOrigin: { value: new THREE.Vector2(SNOW_BOUNDS.xMin, SNOW_BOUNDS.zMin) },
-        uFieldSize: { value: new THREE.Vector2(SNOW_BOUNDS.width, SNOW_BOUNDS.depth) },
-      },
-      depthTest: false,
-      depthWrite: false,
-      transparent: true,
-      // Core WebGL2 MAX blending: overlapping interpolated stamps merge seamlessly
-      // without double-darkening or bead artifacts, and marks persist permanently.
-      blending: THREE.CustomBlending,
-      blendEquation: THREE.MaxEquation,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneFactor,
-    });
+    this.stampMaterials = {
+      [STAMP_BLEND.MAX]: this._createStampMaterial(STAMP_BLEND.MAX),
+      [STAMP_BLEND.SCREEN]: this._createStampMaterial(STAMP_BLEND.SCREEN),
+      [STAMP_BLEND.ERASE]: this._createStampMaterial(STAMP_BLEND.ERASE),
+    };
 
-    this.stampMesh = new THREE.Mesh(instancedGeo, this.stampMaterial);
+    this.stampMesh = new THREE.Mesh(instancedGeo, this.stampMaterials[STAMP_BLEND.MAX]);
     this.stampMesh.frustumCulled = false;
     this.stampScene.add(this.stampMesh);
   }
@@ -528,14 +814,12 @@ export class SnowEngine {
   }
 
   _setupSnowMesh() {
-    // Visual mesh extends slightly wider horizontally for ultrawide displays while
-    // mapping the high-density 2048x2048 FBO tightly to the interactive field
-    const meshWidth = 104.0;
-    const meshDepth = SNOW_BOUNDS.depth + 2.0;
+    const meshWidth = 88.0;
+    const meshDepth = SNOW_BOUNDS.depth + 2.5;
     const geo = new THREE.PlaneGeometry(meshWidth, meshDepth, 1, 1);
     geo.rotateX(-Math.PI / 2);
 
-    const centerZ = (SNOW_BOUNDS.zMin + (SNOW_BOUNDS.zMax + 2.0)) * 0.5;
+    const centerZ = (SNOW_BOUNDS.zMin + (SNOW_BOUNDS.zMax + 2.5)) * 0.5;
 
     this.snowMaterial = new THREE.ShaderMaterial({
       vertexShader: SNOW_VERTEX_SHADER,
@@ -563,7 +847,6 @@ export class SnowEngine {
     const phases = new Float32Array(count);
     const sizes = new Float32Array(count);
 
-    // Deterministic LCG for calm, well-distributed winter snowfield ambiance
     let seed = 20261222;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -571,13 +854,13 @@ export class SnowEngine {
     };
 
     for (let i = 0; i < count; i++) {
-      positions[i * 3 + 0] = (rand() - 0.5) * 54.0;
-      positions[i * 3 + 1] = rand() * 15.5;
-      positions[i * 3 + 2] = -4.5 - rand() * 31.0;
+      positions[i * 3 + 0] = (rand() - 0.5) * 44.0;
+      positions[i * 3 + 1] = rand() * 16.5;
+      positions[i * 3 + 2] = -6.5 - rand() * 23.0;
 
-      speeds[i] = 0.52 + rand() * 0.62; // Slow, peaceful winter snowfall
+      speeds[i] = 0.50 + rand() * 0.60;
       phases[i] = rand() * Math.PI * 2.0;
-      sizes[i] = 1.05 + rand() * 1.45;
+      sizes[i] = 1.0 + rand() * 1.4;
     }
 
     const geo = new THREE.BufferGeometry();
@@ -599,13 +882,10 @@ export class SnowEngine {
 
     this.snowfallPoints = new THREE.Points(geo, this.snowfallMaterial);
     this.snowfallPoints.frustumCulled = false;
-    this.snowfallPoints.renderOrder = 5;
+    this.snowfallPoints.renderOrder = 12;
     this.scene.add(this.snowfallPoints);
   }
 
-  /**
-   * Clears the offscreen heightmap FBO to a fresh untouched snowfield.
-   */
   clearSnow() {
     const prevTarget = this.renderer.getRenderTarget();
     const prevClearColor = new THREE.Color();
@@ -623,7 +903,6 @@ export class SnowEngine {
 
   /**
    * Raycasts screen client coordinates onto the y = 0 snowfield plane.
-   * Returns { point: {x, z}, depthFactor: [0 near .. 1 far], inSnow: boolean }.
    */
   screenToSnow(clientX, clientY, viewportWidth, viewportHeight) {
     this._ndc.x = (clientX / viewportWidth) * 2 - 1;
@@ -638,53 +917,71 @@ export class SnowEngine {
     const x = hit.x;
     const z = hit.z;
     const inSnow =
-      z >= SNOW_BOUNDS.zMin + 0.6 &&
+      z >= SNOW_BOUNDS.zMin + 0.5 &&
       z <= SNOW_BOUNDS.zMax &&
       x >= SNOW_BOUNDS.xMin &&
       x <= SNOW_BOUNDS.xMax;
 
-    // 0 at foreground (bottom), 1 near horizon
-    const depthFactor = THREE.MathUtils.clamp((-z - 8.2) / 25.0, 0, 1);
+    const depthFactor = THREE.MathUtils.clamp((-z - 10.2) / 16.5, 0, 1);
 
-    return {
-      x,
-      z,
-      depthFactor,
-      inSnow,
-    };
+    return { x, z, depthFactor, inSnow };
   }
 
   /**
-   * Queues a single snow stamp at world (x, z) with world-space radius.
-   * Because the snow plane is rendered in 3D perspective, a uniform world-space
-   * radius automatically scales smoothly from foreground to horizon (~1 : 2.55).
+   * Queues a single heightmap stamp with explicit blend mode.
    */
-  queueStamp(x, z, radius = 0.28, pressure = 1.0, toolId = 0, angle = 0) {
-    this.pendingStamps.push({ x, z, radius, pressure, toolId, angle });
+  queueStamp(
+    x,
+    z,
+    radius = 0.175,
+    pressure = 1.0,
+    toolId = STAMP_TOOLS.FINGER,
+    blendMode = STAMP_BLEND.MAX,
+    angle = 0
+  ) {
+    this.pendingStamps.push({ x, z, radius, pressure, toolId, blendMode, angle });
   }
 
   /**
-   * Continuously interpolates a stroke segment from (x0, z0) to (x1, z1) so fast
+   * Continuously interpolates a stroke segment from (x0, z0) to (x1, z1) so rapid
    * drags never break or skip dots.
    */
-  queueStrokeSegment(x0, z0, x1, z1, radius = 0.28, pressure = 1.0, toolId = 0) {
+  queueStrokeSegment(
+    x0,
+    z0,
+    x1,
+    z1,
+    radius = 0.175,
+    pressure = 1.0,
+    toolId = STAMP_TOOLS.FINGER,
+    blendMode = STAMP_BLEND.MAX,
+    stepRatio = 0.22
+  ) {
     const dx = x1 - x0;
     const dz = z1 - z0;
     const dist = Math.hypot(dx, dz);
 
-    // Dense spacing (~22% of radius) guarantees unbroken pixelated grooves even on rapid S-curves
-    const stepSize = Math.max(radius * 0.22, 0.035);
+    const stepSize = Math.max(radius * stepRatio, 0.024);
     const steps = Math.max(1, Math.ceil(dist / stepSize));
     const angle = dist > 0.0001 ? Math.atan2(dz, dx) : 0;
 
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      this.queueStamp(x0 + dx * t, z0 + dz * t, radius, pressure, toolId, angle);
+      this.queueStamp(
+        x0 + dx * t,
+        z0 + dz * t,
+        radius,
+        pressure,
+        toolId,
+        blendMode,
+        angle
+      );
     }
   }
 
   /**
-   * Flushes all queued stamps into the offscreen heightmap FBO in minimal draw calls.
+   * Flushes queued stamps into the 2048x2048 heightmap FBO while preserving exact
+   * chronological ordering across MAX, SCREEN, and ERASE blend modes.
    */
   flushStamps() {
     const total = this.pendingStamps.length;
@@ -698,7 +995,17 @@ export class SnowEngine {
 
     let offset = 0;
     while (offset < total) {
-      const batchCount = Math.min(MAX_STAMPS_PER_BATCH, total - offset);
+      const currentBlend = this.pendingStamps[offset].blendMode;
+      let runEnd = offset + 1;
+      while (
+        runEnd < total &&
+        runEnd - offset < MAX_STAMPS_PER_BATCH &&
+        this.pendingStamps[runEnd].blendMode === currentBlend
+      ) {
+        runEnd++;
+      }
+
+      const batchCount = runEnd - offset;
       for (let i = 0; i < batchCount; i++) {
         const s = this.pendingStamps[offset + i];
         const idx = i * 4;
@@ -713,12 +1020,13 @@ export class SnowEngine {
         this.stampMetaArray[idx + 3] = 0;
       }
 
+      this.stampMesh.material = this.stampMaterials[currentBlend];
       this.stampMesh.geometry.instanceCount = batchCount;
       this.stampDataAttr.needsUpdate = true;
       this.stampMetaAttr.needsUpdate = true;
 
       this.renderer.render(this.stampScene, this.stampCamera);
-      offset += batchCount;
+      offset = runEnd;
     }
 
     this.pendingStamps.length = 0;
@@ -746,7 +1054,7 @@ export class SnowEngine {
   dispose() {
     this.heightRT.dispose();
     this.stampMesh.geometry.dispose();
-    this.stampMaterial.dispose();
+    Object.values(this.stampMaterials).forEach((m) => m.dispose());
     this.skyMesh.geometry.dispose();
     this.skyMaterial.dispose();
     this.snowMesh.geometry.dispose();

@@ -36,3 +36,158 @@ body {
   touch-action: none;
   cursor: default;
 }
+
+/* === Floating Retro Pixel Toolbar (zero background bar, directly on snow) === */
+.snowfield-toolbar {
+  position: fixed;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom, 14px));
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  max-width: calc(100vw - 16px);
+  pointer-events: none;
+  background: transparent;
+}
+
+.toolbar-scroll-track {
+  display: flex;
+  align-items: center;
+  gap: 28px; /* Clear separation between 9 drawing tools and 5 reserved utility slots */
+  padding: 4px 6px 6px 6px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  pointer-events: auto;
+}
+
+.toolbar-scroll-track::-webkit-scrollbar {
+  display: none;
+}
+
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.tool-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  margin: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+  outline: none;
+  transition: transform 60ms steps(2);
+}
+
+.tool-btn:hover:not(.is-active) {
+  transform: translateY(-2px);
+}
+
+.tool-btn:focus-visible {
+  outline: 2px dotted #181d26;
+  outline-offset: 2px;
+}
+
+/* Selected tool: white box + crisp black border + retro hard shadow like a pressed tactile key */
+.tool-btn.is-active {
+  background-color: #ffffff;
+  border: 2px solid #181d26;
+  box-shadow:
+    2px 2px 0 #181d26,
+    inset 1px 1px 0 #dde4ee;
+  transform: translate(1px, 1px);
+}
+
+.tool-pixel-icon {
+  display: block;
+  width: 28px;
+  height: 28px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  pointer-events: none;
+}
+
+/* Reserved right-side utility group slots (Phase 3) */
+.toolbar-group-utility {
+  pointer-events: none;
+}
+
+.tool-slot-placeholder {
+  display: inline-block;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Narrow-screen right-edge blue triangle indicator showing more tools to scroll */
+.toolbar-scroll-hint {
+  appearance: none;
+  -webkit-appearance: none;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 36px;
+  margin-left: 2px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  pointer-events: auto;
+  animation: toolbarHintPulse 1.6s ease-in-out infinite;
+}
+
+.toolbar-scroll-hint.is-visible {
+  display: inline-flex;
+}
+
+@keyframes toolbarHintPulse {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(2px);
+  }
+}
+
+/* Compact spacing on narrow screens so all drawing tools feel comfortable & scrollable */
+@media (max-width: 640px) {
+  .snowfield-toolbar {
+    bottom: max(10px, env(safe-area-inset-bottom, 10px));
+    max-width: calc(100vw - 8px);
+  }
+
+  .toolbar-scroll-track {
+    gap: 20px;
+    padding: 4px 4px 6px 4px;
+  }
+
+  .toolbar-group {
+    gap: 4px;
+  }
+
+  .tool-btn,
+  .tool-slot-placeholder {
+    width: 38px;
+    height: 38px;
+  }
+}

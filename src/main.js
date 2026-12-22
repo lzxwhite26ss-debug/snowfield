@@ -1,16 +1,92 @@
 import './style.css';
 import * as THREE from 'three';
-import { SnowEngine } from './snowEngine.js';
+import { SnowEngine, STAMP_TOOLS, STAMP_BLEND } from './snowEngine.js';
 import { ToolCursorRenderer, SnowSculptureManager } from './models3D.js';
 import { SnowAudio } from './audio.js';
 import { SnowUI } from './ui.js';
 
-const FINGER_TOOL_CONFIG = {
-  id: 'finger',
-  shaderToolId: 0,
-  worldRadius: 0.30, // Projects to ~45px foreground and ~18px far horizon (~1 : 2.55)
-  pressure: 1.0,
+const TOOL_CONFIGS = {
+  finger: {
+    id: 'finger',
+    mode: 'stroke',
+    shaderToolId: STAMP_TOOLS.FINGER,
+    blendMode: STAMP_BLEND.MAX,
+    worldRadius: 0.175, // ~30px foreground (2/3 of Phase 1), ~16px far horizon
+    pressure: 1.0,
+    stepRatio: 0.22,
+  },
+  mitten: {
+    id: 'mitten',
+    mode: 'stroke',
+    shaderToolId: STAMP_TOOLS.MITTEN,
+    blendMode: STAMP_BLEND.MAX,
+    worldRadius: 0.235, // Slightly wider than bare finger with gentler sloped edges
+    pressure: 0.96,
+    stepRatio: 0.22,
+  },
+  twig: {
+    id: 'twig',
+    mode: 'stroke',
+    shaderToolId: STAMP_TOOLS.TWIG,
+    blendMode: STAMP_BLEND.MAX,
+    worldRadius: 0.088, // Finest crisp line for writing & sketching
+    pressure: 1.0,
+    stepRatio: 0.16,
+  },
+  catPaw: {
+    id: 'catPaw',
+    mode: 'paw',
+    tapToolId: STAMP_TOOLS.CAT_PAW,
+    dragToolId: STAMP_TOOLS.PAW_DRAG,
+    worldRadius: 0.42, // ~55-68px near diameter (540px+ ref), distinct 4 toes even far away
+    dragRadius: 0.34,  // Wide flat trough matching paw width
+    pressure: 0.92,
+    longPressPressure: 0.26,
+    stepRatio: 0.20,
+  },
+  dogPaw: {
+    id: 'dogPaw',
+    mode: 'paw',
+    tapToolId: STAMP_TOOLS.DOG_PAW,
+    dragToolId: STAMP_TOOLS.PAW_DRAG,
+    worldRadius: 0.64, // ~88-105px near diameter: visibly larger, wider & deeper than cat paw
+    dragRadius: 0.50,  // Wide flat trough matching dog paw width
+    pressure: 0.96,
+    longPressPressure: 0.28,
+    stepRatio: 0.20,
+  },
+  snowPigeon: {
+    id: 'snowPigeon',
+    mode: 'sculpture',
+    sculptureType: 'snowPigeon',
+    baseImprintRadius: 0.48,
+  },
+  snowDino: {
+    id: 'snowDino',
+    mode: 'sculpture',
+    sculptureType: 'snowDino',
+    baseImprintRadius: 0.56,
+  },
+  pigeonStamp: {
+    id: 'pigeonStamp',
+    mode: 'stamp',
+    shaderToolId: STAMP_TOOLS.PIGEON_STAMP,
+    worldRadius: 0.56,
+    pressure: 0.95,
+  },
+  eraser: {
+    id: 'eraser',
+    mode: 'stroke',
+    shaderToolId: STAMP_TOOLS.ERASER,
+    blendMode: STAMP_BLEND.ERASE,
+    worldRadius: 0.44,
+    pressure: 0.075, // Smooth partial restoration per pass (requires wiping back & forth)
+    stepRatio: 0.28,
+  },
 };
+
+const PAW_DRAG_THRESHOLD_PX = 9;
+const PAW_LONG_PRESS_MS = 220;
 
 class SnowfieldApp {
   constructor(container) {
@@ -19,7 +95,6 @@ class SnowfieldApp {
     this.height = window.innerHeight;
     this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
 
-    // Core WebGL renderer on a single 100vw x 100vh canvas
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -31,27 +106,35 @@ class SnowfieldApp {
     this.renderer.domElement.id = 'snowfield-canvas';
     this.container.appendChild(this.renderer.domElement);
 
-    // Core modules
+    // Core modular systems
     this.snowEngine = new SnowEngine(this.renderer);
     this.toolCursor = new ToolCursorRenderer(this.renderer);
     this.sculptures = new SnowSculptureManager(this.snowEngine.scene);
     this.audio = new SnowAudio();
     this.ui = new SnowUI({
       onToolChange: (toolId) => this._handleToolChange(toolId),
-      onReset: () => this.snowEngine.clearSnow(),
+      onReset: () => {
+        this.snowEngine.clearSnow();
+        this.sculptures.clear();
+      },
     });
 
     this.audio.init();
-    this.ui.init();
+    this.ui.init(this.container);
 
-    // Pointer & continuous stroke state
-    this.activeTool = FINGER_TOOL_CONFIG;
+    // Active tool & pointer interaction state
+    this.activeTool = TOOL_CONFIGS.finger;
     this.activePointerId = null;
     this.isDrawing = false;
     this.lastSnowPoint = null;
     this.lastMoveTime = 0;
 
-    // Animation loop state
+    // Paw tap-vs-drag & single long-press deepen state
+    this.pawStartClient = null;
+    this.pawStartSnow = null;
+    this.pawIsDragging = false;
+    this.longPressTimer = null;
+
     this.clock = new THREE.Clock();
     this.rafId = null;
 
@@ -59,10 +142,19 @@ class SnowfieldApp {
     this._startLoop();
   }
 
-  _handleToolChange(toolId) {
-    if (toolId === 'finger') {
-      this.activeTool = FINGER_TOOL_CONFIG;
+  _clearLongPressTimer() {
+    if (this.longPressTimer !== null) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
     }
+  }
+
+  _handleToolChange(toolId) {
+    const cfg = TOOL_CONFIGS[toolId];
+    if (!cfg) return;
+    this._clearLongPressTimer();
+    this.activeTool = cfg;
+    this.toolCursor.setTool(toolId);
     this.audio.playToolSelect(toolId);
   }
 
@@ -81,11 +173,12 @@ class SnowfieldApp {
     };
 
     this._onPointerDown = (e) => {
-      // Only track primary mouse button or active touch/pen contact
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (this.activePointerId !== null && this.activePointerId !== e.pointerId) return;
 
       e.preventDefault();
+      this._clearLongPressTimer();
+
       this.activePointerId = e.pointerId;
       this.isDrawing = true;
       this.lastMoveTime = performance.now();
@@ -94,14 +187,13 @@ class SnowfieldApp {
         try {
           canvas.setPointerCapture(e.pointerId);
         } catch {
-          // Ignore synthetic pointer events without an active browser capture target
+          // Ignore synthetic pointer events
         }
       }
 
       const hit = this.snowEngine.screenToSnow(e.clientX, e.clientY, this.width, this.height);
       const depthFactor = hit ? hit.depthFactor : 0.85;
 
-      // Immediate zero-lag hand update
       this.toolCursor.setState({
         x: e.clientX,
         y: e.clientY,
@@ -110,27 +202,89 @@ class SnowfieldApp {
         depthFactor,
       });
 
-      if (hit && hit.inSnow) {
+      const tool = this.activeTool;
+
+      if (!hit || !hit.inSnow) {
+        this.lastSnowPoint = null;
+        this.pawStartClient = null;
+        this.pawStartSnow = null;
+        this.pawIsDragging = false;
+        return;
+      }
+
+      if (tool.mode === 'stroke') {
         this.snowEngine.queueStamp(
           hit.x,
           hit.z,
-          this.activeTool.worldRadius,
-          this.activeTool.pressure,
-          this.activeTool.shaderToolId
+          tool.worldRadius,
+          tool.pressure,
+          tool.shaderToolId,
+          tool.blendMode
         );
         this.lastSnowPoint = { x: hit.x, z: hit.z };
-        this.audio.onStrokeStart(this.activeTool.id, hit);
-      } else {
+        this.audio.onStrokeStart(tool.id, hit);
+      } else if (tool.mode === 'paw') {
+        // Instant paw impression on press (toes always pointing UP, no fade-in/glow)
+        this.snowEngine.queueStamp(
+          hit.x,
+          hit.z,
+          tool.worldRadius,
+          tool.pressure,
+          tool.tapToolId,
+          STAMP_BLEND.SCREEN
+        );
+        this.toolCursor.triggerTapAnimation();
+        this.audio.onStrokeStart(tool.id, hit);
+
+        this.pawStartClient = { x: e.clientX, y: e.clientY };
+        this.pawStartSnow = { x: hit.x, z: hit.z };
+        this.pawIsDragging = false;
+        this.lastSnowPoint = { x: hit.x, z: hit.z };
+
+        // Gentle single deepening pass if held stationary briefly (never keeps sinking)
+        const holdX = hit.x;
+        const holdZ = hit.z;
+        const holdTool = tool;
+        this.longPressTimer = setTimeout(() => {
+          this.longPressTimer = null;
+          if (this.isDrawing && !this.pawIsDragging && this.activeTool === holdTool) {
+            this.snowEngine.queueStamp(
+              holdX,
+              holdZ,
+              holdTool.worldRadius,
+              holdTool.longPressPressure,
+              holdTool.tapToolId,
+              STAMP_BLEND.SCREEN
+            );
+          }
+        }, PAW_LONG_PRESS_MS);
+      } else if (tool.mode === 'stamp') {
+        // Bas-relief pigeon stamp: instant crisp concave impression on tap
+        this.snowEngine.queueStamp(
+          hit.x,
+          hit.z,
+          tool.worldRadius,
+          tool.pressure,
+          tool.shaderToolId,
+          STAMP_BLEND.SCREEN
+        );
+        this.toolCursor.triggerTapAnimation();
+        this.audio.onStrokeStart(tool.id, hit);
         this.lastSnowPoint = null;
+      } else if (tool.mode === 'sculpture') {
+        // Sculpture follows cursor while held and drops cleanly on tap/release
+        this.lastSnowPoint = { x: hit.x, z: hit.z };
       }
     };
 
     this._onPointerMove = (e) => {
-      // Ignore secondary touches while an active stroke pointer is held
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
 
+      const tool = this.activeTool;
       const samples =
-        this.isDrawing && typeof e.getCoalescedEvents === 'function'
+        this.isDrawing &&
+        (tool.mode === 'stroke' || tool.mode === 'paw') &&
+        typeof e.getCoalescedEvents === 'function'
           ? e.getCoalescedEvents()
           : [e];
       const eventList = samples && samples.length > 0 ? samples : [e];
@@ -151,46 +305,102 @@ class SnowfieldApp {
         const hit = this.snowEngine.screenToSnow(pt.clientX, pt.clientY, this.width, this.height);
         latestHit = hit;
 
-        if (this.isDrawing) {
+        if (!this.isDrawing) continue;
+
+        if (tool.mode === 'stroke') {
           if (hit && hit.inSnow) {
             if (this.lastSnowPoint) {
-              const segDist = Math.hypot(
-                hit.x - this.lastSnowPoint.x,
-                hit.z - this.lastSnowPoint.z
-              );
-              totalDist += segDist;
+              totalDist += Math.hypot(hit.x - this.lastSnowPoint.x, hit.z - this.lastSnowPoint.z);
               this.snowEngine.queueStrokeSegment(
                 this.lastSnowPoint.x,
                 this.lastSnowPoint.z,
                 hit.x,
                 hit.z,
-                this.activeTool.worldRadius,
-                this.activeTool.pressure,
-                this.activeTool.shaderToolId
+                tool.worldRadius,
+                tool.pressure,
+                tool.shaderToolId,
+                tool.blendMode,
+                tool.stepRatio
               );
             } else {
               this.snowEngine.queueStamp(
                 hit.x,
                 hit.z,
-                this.activeTool.worldRadius,
-                this.activeTool.pressure,
-                this.activeTool.shaderToolId
+                tool.worldRadius,
+                tool.pressure,
+                tool.shaderToolId,
+                tool.blendMode
               );
             }
             this.lastSnowPoint = { x: hit.x, z: hit.z };
           } else {
-            // Pointer moved above horizon into sky: break segment cleanly until re-entering snow
             this.lastSnowPoint = null;
           }
+        } else if (tool.mode === 'paw') {
+          if (!this.pawIsDragging && this.pawStartClient) {
+            const screenMoved = Math.hypot(
+              pt.clientX - this.pawStartClient.x,
+              pt.clientY - this.pawStartClient.y
+            );
+            if (screenMoved >= PAW_DRAG_THRESHOLD_PX) {
+              this._clearLongPressTimer();
+              this.pawIsDragging = true;
+              // Initial paw toe tips sit at start; transition into continuous wide flat groove
+              if (this.pawStartSnow && hit && hit.inSnow) {
+                this.snowEngine.queueStrokeSegment(
+                  this.pawStartSnow.x,
+                  this.pawStartSnow.z,
+                  hit.x,
+                  hit.z,
+                  tool.dragRadius,
+                  tool.pressure,
+                  tool.dragToolId,
+                  STAMP_BLEND.MAX,
+                  tool.stepRatio
+                );
+                this.lastSnowPoint = { x: hit.x, z: hit.z };
+              }
+            }
+          } else if (this.pawIsDragging) {
+            if (hit && hit.inSnow) {
+              if (this.lastSnowPoint) {
+                totalDist += Math.hypot(hit.x - this.lastSnowPoint.x, hit.z - this.lastSnowPoint.z);
+                this.snowEngine.queueStrokeSegment(
+                  this.lastSnowPoint.x,
+                  this.lastSnowPoint.z,
+                  hit.x,
+                  hit.z,
+                  tool.dragRadius,
+                  tool.pressure,
+                  tool.dragToolId,
+                  STAMP_BLEND.MAX,
+                  tool.stepRatio
+                );
+              } else {
+                this.snowEngine.queueStamp(
+                  hit.x,
+                  hit.z,
+                  tool.dragRadius,
+                  tool.pressure,
+                  tool.dragToolId,
+                  STAMP_BLEND.MAX
+                );
+              }
+              this.lastSnowPoint = { x: hit.x, z: hit.z };
+            } else {
+              this.lastSnowPoint = null;
+            }
+          }
+        } else if (tool.mode === 'sculpture') {
+          this.lastSnowPoint = hit && hit.inSnow ? { x: hit.x, z: hit.z } : null;
         }
       }
 
       if (this.isDrawing && totalDist > 0 && latestHit) {
-        this.audio.onStrokeMove(this.activeTool.id, totalDist / dt, latestHit.depthFactor);
+        this.audio.onStrokeMove(tool.id, totalDist / dt, latestHit.depthFactor);
       }
       this.lastMoveTime = now;
 
-      // Immediate zero-lag hand update
       this.toolCursor.setState({
         x: latestClientX,
         y: latestClientY,
@@ -203,6 +413,8 @@ class SnowfieldApp {
     this._onPointerUp = (e) => {
       if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
 
+      this._clearLongPressTimer();
+
       if (typeof canvas.hasPointerCapture === 'function' && canvas.hasPointerCapture(e.pointerId)) {
         try {
           canvas.releasePointerCapture(e.pointerId);
@@ -211,12 +423,35 @@ class SnowfieldApp {
         }
       }
 
+      const tool = this.activeTool;
+
+      // Place extruded silhouette snow sculpture on tap/release
+      if (this.isDrawing && tool.mode === 'sculpture') {
+        const hit = this.snowEngine.screenToSnow(e.clientX, e.clientY, this.width, this.height);
+        if (hit && hit.inSnow) {
+          this.sculptures.placeSculpture(tool.sculptureType, hit.x, hit.z);
+          // Subtle base contact press so sculpture sits nestled in snow
+          this.snowEngine.queueStamp(
+            hit.x,
+            hit.z,
+            tool.baseImprintRadius,
+            0.9,
+            STAMP_TOOLS.SCULPTURE_BASE,
+            STAMP_BLEND.SCREEN
+          );
+          this.toolCursor.triggerTapAnimation();
+          this.audio.onStrokeStart(tool.id, hit);
+        }
+      }
+
       this.isDrawing = false;
       this.activePointerId = null;
       this.lastSnowPoint = null;
-      this.audio.onStrokeEnd(this.activeTool.id);
+      this.pawStartClient = null;
+      this.pawStartSnow = null;
+      this.pawIsDragging = false;
+      this.audio.onStrokeEnd(tool.id);
 
-      // Hide 3D hand after touch lifts; keep hovering hand visible for desktop mouse
       const keepVisible = e.pointerType === 'mouse';
       this.toolCursor.setState({
         x: e.clientX,
@@ -237,7 +472,6 @@ class SnowfieldApp {
       e.preventDefault();
     };
 
-    // Prevent legacy touch scroll/pinch zoom on mobile Safari & Android
     this._onTouchMove = (e) => {
       e.preventDefault();
     };
@@ -253,11 +487,15 @@ class SnowfieldApp {
   }
 
   _startLoop() {
-    const tick = () => {
+    let lastTime = performance.now();
+    const tick = (now) => {
       this.rafId = requestAnimationFrame(tick);
+      const dt = Math.min((now - lastTime) * 0.001, 0.05);
+      lastTime = now;
       const elapsed = this.clock.getElapsedTime();
 
       this.snowEngine.update(elapsed);
+      this.toolCursor.update(dt);
       this.snowEngine.render();
       this.toolCursor.render();
     };
@@ -265,6 +503,7 @@ class SnowfieldApp {
   }
 
   dispose() {
+    this._clearLongPressTimer();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
     }
