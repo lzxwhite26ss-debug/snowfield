@@ -4,6 +4,7 @@ import { SnowEngine, STAMP_TOOLS, STAMP_BLEND, ZOOM_CONFIG } from './snowEngine.
 import { ToolCursorRenderer, SnowSculptureManager } from './models3D.js';
 import { SnowCatCompanion } from './catCompanion.js';
 import { DriedFishManager } from './fishTreat.js';
+import { SnowWritingManager } from './snowWriter.js';
 import { SnowAudio } from './audio.js';
 import { SnowUI } from './ui.js';
 
@@ -89,6 +90,10 @@ const TOOL_CONFIGS = {
     id: 'driedFish',
     mode: 'treat',
   },
+  snowWrite: {
+    id: 'snowWrite',
+    mode: 'write',
+  },
 };
 
 const PAW_DRAG_THRESHOLD_PX = 9;
@@ -119,11 +124,20 @@ class SnowfieldApp {
     this.cat = new SnowCatCompanion(this.snowEngine.scene, this.snowEngine.camera);
     this.fishManager = new DriedFishManager(this.snowEngine.scene, this.snowEngine.camera);
     this.audio = new SnowAudio();
+    this.snowWriter = new SnowWritingManager(this.snowEngine.scene, this.snowEngine, this.audio);
+    this.writePrefs = {
+      text: '',
+      fontId: 'handwriting',
+      angleDeg: 0,
+      sizeScale: 1.0,
+    };
+
     this.ui = new SnowUI({
       zoomMin: ZOOM_CONFIG.min,
       zoomMax: ZOOM_CONFIG.max,
       zoomDefault: ZOOM_CONFIG.default,
       onToolChange: (toolId) => this._handleToolChange(toolId),
+      onSnowWriteOpen: () => this._openSnowWriteDialog(),
       onPhoto: () => this._handlePhoto(),
       onRecordToggle: () => this._handleRecordToggle(),
       onSoundToggle: () => this._handleSoundToggle(),
@@ -438,7 +452,8 @@ class SnowfieldApp {
       return;
     }
 
-    // Complete any mid-air snow-clip animations before snapshotting so nothing is lost
+    // Complete any mid-air snow-clip, stamp, or snow-writing animations before snapshotting
+    this.snowWriter.finishImmediately();
     this.sculptures.finishAllAnimations();
     this.snowEngine.snapshotHeightmap();
     this.sculptures.stashAll();
@@ -447,6 +462,34 @@ class SnowfieldApp {
     this.canUndoReset = true;
     this.ui.showUndo(true);
     this.audio.playResetSnow();
+  }
+
+  _openSnowWriteDialog(targetX = null, targetZ = null) {
+    this.audio.unlock();
+    const cx = typeof targetX === 'number' ? targetX : 0.0;
+    const cz = typeof targetZ === 'number' ? targetZ : -17.0;
+
+    this.toolCursor.setState({ visible: false, isPressed: false });
+
+    this.ui.openWriteDialog({
+      defaultText: this.writePrefs.text,
+      defaultFont: this.writePrefs.fontId,
+      defaultAngle: this.writePrefs.angleDeg,
+      defaultSize: this.writePrefs.sizeScale,
+      onConfirm: ({ text, fontId, angleDeg, sizeScale }) => {
+        this.writePrefs = { text, fontId, angleDeg, sizeScale };
+        this.audio.unlock();
+        this._discardUndo();
+        this.snowWriter.startWriting({
+          text,
+          fontId,
+          angleDeg,
+          sizeScale,
+          centerX: cx,
+          centerZ: cz,
+        });
+      },
+    });
   }
 
   _handleUndo() {
@@ -695,6 +738,14 @@ class SnowfieldApp {
           }
         }
         this.lastSnowPoint = null;
+      } else if (tool.mode === 'write') {
+        // Tapping anywhere on the snowfield while Pen tool is active opens the dialog targeting that spot
+        this.isDrawing = false;
+        this.activePointerId = null;
+        this.lastSnowPoint = null;
+        if (!this.snowWriter.isWriting()) {
+          this._openSnowWriteDialog(hit.x, hit.z);
+        }
       }
     };
 
@@ -1017,10 +1068,12 @@ class SnowfieldApp {
         this.sculptures.setNight(eased);
         this.cat.setNight(eased);
         this.fishManager.setNight(eased);
+        this.snowWriter.setNight(eased);
         this.toolCursor.setNight(eased);
       }
 
       this.sculptures.update(dt);
+      this.snowWriter.update(dt);
       this.fishManager.update(dt, this.sculptures.sculptures, this.cat.root.position);
       this.cat.update(dt, this.fishManager, {
         onBite: () => this.audio.playCatEatBite(),
@@ -1070,6 +1123,7 @@ class SnowfieldApp {
 
     this.ui.dispose();
     this.audio.dispose();
+    this.snowWriter.dispose();
     this.fishManager.dispose();
     this.cat.dispose();
     this.sculptures.dispose();

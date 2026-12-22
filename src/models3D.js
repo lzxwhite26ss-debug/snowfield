@@ -944,6 +944,7 @@ export class ToolCursorRenderer {
       pigeonStamp: createLowPolyPigeonStamp(),
       eraser: createLowPolyEraser(),
       driedFish: createLowPolyDriedFish(),
+      snowWrite: createLowPolyTwig(),
     };
 
     for (const [id, model] of Object.entries(this.models)) {

@@ -1,3 +1,5 @@
+import { SNOW_FONTS, getSnowFont, ensureSnowFontLoaded } from './snowWriter.js';
+
 // ============================================================================
 // Snowfield Retro OS Floating Pixel-Art Toolbar & Dialogs (Phase 3 Complete)
 // ============================================================================
@@ -13,6 +15,7 @@ export const DRAWING_TOOLS = [
   { id: 'pigeonStamp', key: '8', label: '鸽子印章' },
   { id: 'eraser', key: '9', label: '橡皮擦' },
   { id: 'driedFish', key: '0', label: '小鱼干' },
+  { id: 'snowWrite', key: '', label: '雪地写字' },
 ];
 
 export const UTILITY_TOOLS = [
@@ -256,6 +259,26 @@ const PIXEL_ICONS = {
     '..###.#ii#......',
     '......#ii#......',
     '.......##.......',
+  ],
+
+  // 11. Snow Write Pen (retro cobalt fountain pen with golden nib & snow-writing trail)
+  snowWrite: [
+    '................',
+    '...........###..',
+    '..........#iib#.',
+    '.........#ibbb#.',
+    '........#ibbv#..',
+    '.......#iyzv#...',
+    '......#ibbb#....',
+    '.....#ibbb#.....',
+    '....#ibbv#......',
+    '...#yyzv#.......',
+    '..#wyz##........',
+    '..#yz#..........',
+    '.#z##...........',
+    '.##...##..##....',
+    '................',
+    '................',
   ],
 
   // === Utility Group (5 tools) ===
@@ -636,6 +659,9 @@ export class SnowUI {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         this.setActiveTool(tool.id);
+        if (tool.id === 'snowWrite' && typeof this.callbacks.onSnowWriteOpen === 'function') {
+          this.callbacks.onSnowWriteOpen();
+        }
       });
 
       this.toolButtons.set(tool.id, btn);
@@ -1253,6 +1279,314 @@ export class SnowUI {
     body.appendChild(actions);
 
     requestAnimationFrame(() => closeBtn.focus());
+  }
+
+  openWriteDialog({
+    defaultText = '',
+    defaultFont = 'handwriting',
+    defaultAngle = 0,
+    defaultSize = 1.0,
+    onConfirm,
+  } = {}) {
+    const { win, body } = this._createRetroWindow('SNOW WRITE');
+    win.classList.add('retro-dialog-write');
+    this.activeDialog = { id: 'write' };
+
+    let selectedFont = getSnowFont(defaultFont).id;
+    let angleDeg = Math.round(Math.max(-45, Math.min(45, defaultAngle)));
+    let sizePct = Math.round(Math.max(50, Math.min(180, defaultSize * 100)));
+
+    // 1. Live snow-carving preview canvas
+    const previewFrame = document.createElement('div');
+    previewFrame.className = 'retro-media-frame write-preview-frame';
+
+    const previewCanvas = document.createElement('canvas');
+    previewCanvas.id = 'snow-write-preview';
+    previewCanvas.className = 'write-preview-canvas';
+    previewCanvas.width = 560;
+    previewCanvas.height = 172;
+    previewCanvas.setAttribute('aria-label', '雪地文字预览');
+    previewFrame.appendChild(previewCanvas);
+
+    // 2. Text input box
+    const input = document.createElement('textarea');
+    input.id = 'snow-write-input';
+    input.className = 'retro-write-input';
+    input.rows = 2;
+    input.maxLength = 32;
+    input.placeholder = '输入想写在雪地上的字...';
+    input.value = defaultText;
+    input.setAttribute('aria-label', '雪地文字内容');
+    input.spellcheck = false;
+
+    // 3. Three selectable fonts: 手写体 / 正楷 / 微软雅黑
+    const fontRow = document.createElement('div');
+    fontRow.className = 'write-font-row';
+    fontRow.setAttribute('role', 'group');
+    fontRow.setAttribute('aria-label', '字体选择');
+
+    const fontBtns = new Map();
+    for (const f of SNOW_FONTS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = `snow-font-${f.id}`;
+      btn.className = 'write-font-btn';
+      btn.dataset.fontId = f.id;
+      btn.textContent = f.label;
+      btn.style.fontFamily = f.cssFamily;
+      btn.setAttribute('aria-label', f.label);
+      const active = f.id === selectedFont;
+      btn.classList.toggle('is-selected', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      fontBtns.set(f.id, btn);
+      fontRow.appendChild(btn);
+    }
+
+    // 4. Angle & Size sliders
+    const slidersBox = document.createElement('div');
+    slidersBox.className = 'write-sliders-grid';
+
+    const buildSliderRow = ({ id, label, min, max, step, value, formatVal, resetVal, onChange }) => {
+      const row = document.createElement('div');
+      row.className = 'write-slider-row';
+
+      const lbl = document.createElement('span');
+      lbl.className = 'write-slider-label';
+      lbl.textContent = label;
+
+      const range = document.createElement('input');
+      range.type = 'range';
+      range.id = id;
+      range.className = 'retro-range-input';
+      range.min = String(min);
+      range.max = String(max);
+      range.step = String(step);
+      range.value = String(value);
+      range.setAttribute('aria-label', label);
+
+      const valBtn = document.createElement('button');
+      valBtn.type = 'button';
+      valBtn.className = 'write-slider-value';
+      valBtn.textContent = formatVal(value);
+      valBtn.setAttribute('aria-label', `重置${label}`);
+
+      range.addEventListener('input', (e) => {
+        e.stopPropagation();
+        const v = Number(range.value);
+        valBtn.textContent = formatVal(v);
+        onChange(v);
+      });
+
+      valBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        range.value = String(resetVal);
+        valBtn.textContent = formatVal(resetVal);
+        onChange(resetVal);
+      });
+
+      row.appendChild(lbl);
+      row.appendChild(range);
+      row.appendChild(valBtn);
+      return row;
+    };
+
+    const renderPreview = () => {
+      const ctx = previewCanvas.getContext('2d');
+      if (!ctx) return;
+      const w = previewCanvas.width;
+      const h = previewCanvas.height;
+
+      // Soft daytime snowfield swatch background with subtle pixel grain
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = '#E6ECF5';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      for (let gx = 8; gx < w; gx += 22) {
+        for (let gy = 8; gy < h; gy += 18) {
+          if ((gx * 7 + gy * 13) % 5 === 0) {
+            ctx.fillRect(gx, gy, 3, 3);
+          }
+        }
+      }
+
+      const rawText = input.value.trim();
+      const displayLines = (rawText || '冬日雪原')
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+        .split('\n')
+        .filter((l) => l.trim().length > 0)
+        .slice(0, 3);
+
+      const font = getSnowFont(selectedFont);
+      const basePx = Math.round(44 * (sizePct / 100));
+      const fontPx = Math.max(20, Math.min(72, basePx));
+      const lineH = fontPx * 1.2;
+
+      ctx.save();
+      ctx.translate(w * 0.5, h * 0.5);
+      ctx.rotate((angleDeg * Math.PI) / 180);
+      if (font.handSlant) {
+        ctx.transform(1, 0, font.handSlant, 1, 0, 0);
+      }
+
+      ctx.font = `${font.weight} ${fontPx}px ${font.cssFamily}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      // Auto-shrink preview slightly only if text would overflow preview canvas edges
+      let maxW = 1;
+      for (const line of displayLines) {
+        maxW = Math.max(maxW, ctx.measureText(line).width);
+      }
+      const totalH = displayLines.length * lineH;
+      const fit = Math.min(1, (w * 0.84) / maxW, (h * 0.80) / Math.max(1, totalH));
+      if (fit < 1) {
+        ctx.scale(fit, fit);
+      }
+
+      const isPlaceholder = rawText.length === 0;
+      const alpha = isPlaceholder ? 0.36 : 0.95;
+
+      for (let i = 0; i < displayLines.length; i++) {
+        const y = (i - (displayLines.length - 1) * 0.5) * lineH;
+        const line = displayLines[i];
+
+        // Carved snow illusion: soft blue-gray inner shadow + bright frost rim highlight
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = Math.max(2.5, fontPx * 0.08);
+        ctx.strokeStyle = '#97ACC6';
+        ctx.strokeText(line, -1.5, y - 1.5);
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillText(line, 1.5, y + 1.5);
+
+        ctx.fillStyle = isPlaceholder ? '#7F94AE' : '#5E7694';
+        ctx.fillText(line, 0, y);
+      }
+      ctx.restore();
+    };
+
+    const angleRow = buildSliderRow({
+      id: 'snow-write-angle',
+      label: '角度',
+      min: -45,
+      max: 45,
+      step: 1,
+      value: angleDeg,
+      formatVal: (v) => `${v > 0 ? '+' : ''}${v}°`,
+      resetVal: 0,
+      onChange: (v) => {
+        angleDeg = v;
+        renderPreview();
+      },
+    });
+
+    const sizeRow = buildSliderRow({
+      id: 'snow-write-size',
+      label: '大小',
+      min: 50,
+      max: 180,
+      step: 5,
+      value: sizePct,
+      formatVal: (v) => `${v}%`,
+      resetVal: 100,
+      onChange: (v) => {
+        sizePct = v;
+        renderPreview();
+      },
+    });
+
+    slidersBox.appendChild(angleRow);
+    slidersBox.appendChild(sizeRow);
+
+    for (const [id, btn] of fontBtns.entries()) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectedFont = id;
+        for (const [otherId, otherBtn] of fontBtns.entries()) {
+          const isSel = otherId === id;
+          otherBtn.classList.toggle('is-selected', isSel);
+          otherBtn.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+        }
+        renderPreview();
+        ensureSnowFontLoaded(id).then(() => {
+          if (this.activeDialog && this.activeDialog.id === 'write') {
+            renderPreview();
+          }
+        });
+      });
+    }
+
+    // 5. Confirm action button
+    const actions = document.createElement('div');
+    actions.className = 'retro-dialog-actions';
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.id = 'snow-write-confirm';
+    confirmBtn.className = 'retro-btn retro-btn-primary';
+    confirmBtn.textContent = '确认写字';
+    confirmBtn.setAttribute('aria-label', '确认写在雪地上');
+
+    const syncConfirmState = () => {
+      confirmBtn.disabled = input.value.trim().length === 0;
+    };
+
+    const submit = () => {
+      const text = input.value.trim();
+      if (!text) return;
+      const payload = {
+        text,
+        fontId: selectedFont,
+        angleDeg,
+        sizeScale: sizePct / 100,
+      };
+      this.closeDialog();
+      if (typeof onConfirm === 'function') {
+        onConfirm(payload);
+      }
+    };
+
+    input.addEventListener('input', () => {
+      syncConfirmState();
+      renderPreview();
+    });
+
+    input.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault();
+        submit();
+      }
+    });
+
+    confirmBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      submit();
+    });
+
+    actions.appendChild(confirmBtn);
+
+    body.appendChild(previewFrame);
+    body.appendChild(input);
+    body.appendChild(fontRow);
+    body.appendChild(slidersBox);
+    body.appendChild(actions);
+
+    syncConfirmState();
+    renderPreview();
+    ensureSnowFontLoaded(selectedFont).then(() => {
+      if (this.activeDialog && this.activeDialog.id === 'write') {
+        renderPreview();
+      }
+    });
+
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
   }
 
   setActiveTool(toolId) {

@@ -454,6 +454,170 @@ body {
   outline-offset: 2px;
 }
 
+.retro-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.retro-btn-primary {
+  background-color: #dce9fa;
+}
+
+.retro-btn-primary:hover:not(:disabled) {
+  background-color: #c8def8;
+}
+
+/* === Retro OS Snow-Writing Modal (Text, 3 Fonts, Angle & Size Sliders) === */
+.retro-dialog-write {
+  width: min(410px, calc(100vw - 28px));
+}
+
+.write-preview-frame {
+  padding: 5px;
+}
+
+.write-preview-canvas {
+  display: block;
+  width: 100%;
+  height: 86px;
+  border: 1px solid #b6c2d2;
+  background-color: #e6ecf5;
+}
+
+.retro-write-input {
+  width: 100%;
+  padding: 8px 10px;
+  background-color: var(--retro-white);
+  color: var(--retro-ink);
+  border: 2px solid var(--retro-ink);
+  border-radius: 0;
+  box-shadow: inset 2px 2px 0 var(--retro-shade);
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  font-size: 15px;
+  line-height: 1.4;
+  resize: none;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: auto;
+}
+
+.retro-write-input:focus {
+  border-color: var(--retro-accent);
+}
+
+.write-font-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.write-font-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  padding: 0 6px;
+  background-color: var(--retro-white);
+  color: var(--retro-ink);
+  border: 2px solid var(--retro-ink);
+  border-radius: 0;
+  box-shadow:
+    2px 2px 0 var(--retro-ink),
+    inset -1px -1px 0 var(--retro-shade);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+  transition: transform 50ms steps(2);
+}
+
+.write-font-btn:hover:not(.is-selected) {
+  background-color: #f0f5fc;
+}
+
+.write-font-btn.is-selected {
+  background-color: #dce9fa;
+  box-shadow:
+    inset 2px 2px 0 #9db8dc,
+    inset -1px -1px 0 var(--retro-white);
+  transform: translate(1px, 1px);
+}
+
+.write-sliders-grid {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.write-slider-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 36px 1fr 48px;
+  align-items: center;
+  gap: 8px;
+}
+
+.write-slider-label {
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--retro-ink);
+}
+
+.retro-range-input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 10px;
+  background-color: var(--retro-white);
+  border: 2px solid var(--retro-ink);
+  box-shadow: inset 1px 1px 0 var(--retro-shade);
+  outline: none;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+
+.retro-range-input::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 22px;
+  background-color: var(--retro-white);
+  border: 2px solid var(--retro-ink);
+  box-shadow: 2px 2px 0 var(--retro-ink);
+  cursor: ew-resize;
+}
+
+.retro-range-input::-moz-range-thumb {
+  width: 16px;
+  height: 22px;
+  background-color: var(--retro-white);
+  border: 2px solid var(--retro-ink);
+  border-radius: 0;
+  box-shadow: 2px 2px 0 var(--retro-ink);
+  cursor: ew-resize;
+}
+
+.write-slider-value {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 3px 4px;
+  background-color: var(--retro-white);
+  color: var(--retro-ink);
+  border: 2px solid var(--retro-ink);
+  font-family: var(--retro-font);
+  font-size: 10px;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+}
+
+.write-slider-value:hover {
+  background-color: #eef4fc;
+}
+
 /* === Right-Side Retro Pixel Zoom Slider (Map Zoom + Proportional Brush Scaling) === */
 .snowfield-zoom-control {
   position: fixed;
@@ -803,5 +967,29 @@ body {
   .retro-photo-preview,
   .retro-video-preview {
     max-height: min(48dvh, 210px);
+  }
+
+  .retro-dialog-write {
+    width: min(470px, calc(100vw - 24px));
+  }
+
+  .write-preview-canvas {
+    height: 58px;
+  }
+
+  .retro-write-input {
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+
+  .write-font-btn {
+    height: 28px;
+    font-size: 12px;
+  }
+
+  .write-sliders-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
   }
 }
