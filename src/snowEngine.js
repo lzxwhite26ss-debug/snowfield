@@ -928,6 +928,10 @@ export class SnowEngine {
     return this.zoom;
   }
 
+  getHorizonEnd() {
+    return this._horizonAlphaEnd;
+  }
+
   _setupSceneLights() {
     // Soft winter morning lighting for 3D snow sculptures placed on the snowfield
     // Front-upper-left sun keeps cookie-cutter front faces bright gray-white snow

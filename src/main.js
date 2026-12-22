@@ -4,6 +4,7 @@ import { SnowEngine, STAMP_TOOLS, STAMP_BLEND, ZOOM_CONFIG } from './snowEngine.
 import { ToolCursorRenderer, SnowSculptureManager } from './models3D.js';
 import { SnowCatCompanion } from './catCompanion.js';
 import { DriedFishManager } from './fishTreat.js';
+import { NordicBackdrop } from './nordicBackdrop.js';
 import { carveSnowText } from './snowWriter.js';
 import { SnowAudio } from './audio.js';
 import { SnowUI } from './ui.js';
@@ -119,6 +120,7 @@ class SnowfieldApp {
 
     // Core modular systems
     this.snowEngine = new SnowEngine(this.renderer);
+    this.backdrop = new NordicBackdrop(this.snowEngine.scene);
     this.toolCursor = new ToolCursorRenderer(this.renderer);
     this.sculptures = new SnowSculptureManager(this.snowEngine.scene);
     this.cat = new SnowCatCompanion(this.snowEngine.scene, this.snowEngine.camera);
@@ -515,6 +517,7 @@ class SnowfieldApp {
     this.zoomTarget = clamped;
     this.zoomCurrent = clamped;
     this.snowEngine.setZoom(clamped);
+    this.backdrop.setZoom(clamped, this.snowEngine.getHorizonEnd());
     this.toolCursor.setZoom(clamped);
     this.ui.setZoom(clamped);
   }
@@ -1053,6 +1056,7 @@ class SnowfieldApp {
           this.zoomCurrent = this.zoomTarget;
         }
         this.snowEngine.setZoom(this.zoomCurrent);
+        this.backdrop.setZoom(this.zoomCurrent, this.snowEngine.getHorizonEnd());
         this.toolCursor.setZoom(this.zoomCurrent);
       }
 
@@ -1066,12 +1070,14 @@ class SnowfieldApp {
         }
         const eased = this.nightProgress * this.nightProgress * (3 - 2 * this.nightProgress);
         this.snowEngine.setNight(eased);
+        this.backdrop.setNight(eased);
         this.sculptures.setNight(eased);
         this.cat.setNight(eased);
         this.fishManager.setNight(eased);
         this.toolCursor.setNight(eased);
       }
 
+      this.backdrop.update(elapsed);
       this.sculptures.update(dt);
       this.fishManager.update(dt, this.sculptures.sculptures, this.cat.root.position);
       this.cat.update(dt, this.fishManager, {
@@ -1125,6 +1131,7 @@ class SnowfieldApp {
     this.fishManager.dispose();
     this.cat.dispose();
     this.sculptures.dispose();
+    this.backdrop.dispose();
     this.toolCursor.dispose();
     this.snowEngine.dispose();
     this.renderer.dispose();
