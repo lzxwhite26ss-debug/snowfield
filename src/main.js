@@ -4,7 +4,7 @@ import { SnowEngine, STAMP_TOOLS, STAMP_BLEND, ZOOM_CONFIG } from './snowEngine.
 import { ToolCursorRenderer, SnowSculptureManager } from './models3D.js';
 import { SnowCatCompanion } from './catCompanion.js';
 import { DriedFishManager } from './fishTreat.js';
-import { SnowWritingManager } from './snowWriter.js';
+import { carveSnowText } from './snowWriter.js';
 import { SnowAudio } from './audio.js';
 import { SnowUI } from './ui.js';
 
@@ -124,7 +124,6 @@ class SnowfieldApp {
     this.cat = new SnowCatCompanion(this.snowEngine.scene, this.snowEngine.camera);
     this.fishManager = new DriedFishManager(this.snowEngine.scene, this.snowEngine.camera);
     this.audio = new SnowAudio();
-    this.snowWriter = new SnowWritingManager(this.snowEngine.scene, this.snowEngine, this.audio);
     this.writePrefs = {
       text: '',
       fontId: 'handwriting',
@@ -452,8 +451,7 @@ class SnowfieldApp {
       return;
     }
 
-    // Complete any mid-air snow-clip, stamp, or snow-writing animations before snapshotting
-    this.snowWriter.finishImmediately();
+    // Complete any mid-air snow-clip or stamp animations before snapshotting
     this.sculptures.finishAllAnimations();
     this.snowEngine.snapshotHeightmap();
     this.sculptures.stashAll();
@@ -480,13 +478,18 @@ class SnowfieldApp {
         this.writePrefs = { text, fontId, angleDeg, sizeScale };
         this.audio.unlock();
         this._discardUndo();
-        this.snowWriter.startWriting({
+        carveSnowText(this.snowEngine, {
           text,
           fontId,
           angleDeg,
           sizeScale,
           centerX: cx,
           centerZ: cz,
+        }).then((carved) => {
+          if (carved) {
+            const depthFactor = THREE.MathUtils.clamp((-cz - 10.0) / 18.0, 0, 1);
+            this.audio.playSnowThump('pigeonStamp', depthFactor);
+          }
         });
       },
     });
@@ -743,9 +746,7 @@ class SnowfieldApp {
         this.isDrawing = false;
         this.activePointerId = null;
         this.lastSnowPoint = null;
-        if (!this.snowWriter.isWriting()) {
-          this._openSnowWriteDialog(hit.x, hit.z);
-        }
+        this._openSnowWriteDialog(hit.x, hit.z);
       }
     };
 
@@ -1068,12 +1069,10 @@ class SnowfieldApp {
         this.sculptures.setNight(eased);
         this.cat.setNight(eased);
         this.fishManager.setNight(eased);
-        this.snowWriter.setNight(eased);
         this.toolCursor.setNight(eased);
       }
 
       this.sculptures.update(dt);
-      this.snowWriter.update(dt);
       this.fishManager.update(dt, this.sculptures.sculptures, this.cat.root.position);
       this.cat.update(dt, this.fishManager, {
         onBite: () => this.audio.playCatEatBite(),
@@ -1123,7 +1122,6 @@ class SnowfieldApp {
 
     this.ui.dispose();
     this.audio.dispose();
-    this.snowWriter.dispose();
     this.fishManager.dispose();
     this.cat.dispose();
     this.sculptures.dispose();

@@ -734,6 +734,75 @@ const COPY_FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
+const TEXT_STAMP_VERTEX_SHADER = /* glsl */ `
+  uniform vec2 uFieldOrigin;
+  uniform vec2 uFieldSize;
+  uniform vec2 uCenter;
+  uniform vec2 uStampSize;
+  uniform float uCosA;
+  uniform float uSinA;
+
+  varying vec2 vTexUv;
+  varying vec2 vWorldPos;
+
+  void main() {
+    // Map PlaneGeometry(1, 1) preserving CCW front-face winding:
+    // position.x in [-0.5, +0.5] -> lx (-halfW..+halfW, screen left..right)
+    // position.y in [-0.5, +0.5] -> lz (-halfH..+halfH, screen top -Z .. bottom +Z)
+    // DataTexture (flipY=false) row 0 (canvas top) sits at v = 0, row H-1 (canvas bottom) at v = 1!
+    float lx = position.x * uStampSize.x;
+    float lz = position.y * uStampSize.y;
+
+    float wx = uCenter.x + (lx * uCosA - lz * uSinA);
+    float wz = uCenter.y + (lx * uSinA + lz * uCosA);
+
+    vec2 fboUv = (vec2(wx, wz) - uFieldOrigin) / uFieldSize;
+    vTexUv = vec2(position.x + 0.5, position.y + 0.5);
+    vWorldPos = vec2(wx, wz);
+
+    gl_Position = vec4(fboUv * 2.0 - 1.0, 0.0, 1.0);
+  }
+`;
+
+const TEXT_STAMP_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+
+  uniform sampler2D uTextField;
+
+  varying vec2 vTexUv;
+  varying vec2 vWorldPos;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  void main() {
+    if (vTexUv.x < 0.0 || vTexUv.x > 1.0 || vTexUv.y < 0.0 || vTexUv.y > 1.0) discard;
+
+    vec4 s = texture2D(uTextField, vTexUv);
+    float baseDepth = s.r;
+    float baseRim = s.g;
+    float crumbZone = s.b;
+
+    if (baseDepth <= 0.002 && baseRim <= 0.002 && crumbZone <= 0.002) discard;
+
+    // Subtle world-locked retro pixel snow grain along bevel walls & outer rim crumbs
+    vec2 cell = floor(vWorldPos / 0.038);
+    float h1 = hash21(cell);
+    float h2 = hash21(cell + vec2(29.7, 13.4));
+
+    float wallBand = smoothstep(0.05, 0.40, baseDepth) * (1.0 - smoothstep(0.55, 0.90, baseDepth));
+    float depth = clamp(baseDepth + (h1 - 0.5) * 0.09 * wallBand, 0.0, 0.96);
+
+    float rim = clamp(baseRim * (0.82 + 0.34 * h1), 0.0, 0.85);
+    float clumps = crumbZone * step(0.46, h2) * (0.52 + 0.48 * h1) * 0.86;
+
+    gl_FragColor = vec4(depth, rim, clumps, 1.0);
+  }
+`;
+
 export class SnowEngine {
   constructor(renderer) {
     this.renderer = renderer;
@@ -1273,6 +1342,64 @@ export class SnowEngine {
     this.renderer.setRenderTarget(prevTarget);
   }
 
+  _ensureTextStampPipeline() {
+    if (this.textStampScene) return;
+    this.textStampScene = new THREE.Scene();
+    const geo = new THREE.PlaneGeometry(1, 1);
+    this.textStampMaterial = new THREE.ShaderMaterial({
+      vertexShader: TEXT_STAMP_VERTEX_SHADER,
+      fragmentShader: TEXT_STAMP_FRAGMENT_SHADER,
+      uniforms: {
+        uFieldOrigin: { value: new THREE.Vector2(SNOW_BOUNDS.xMin, SNOW_BOUNDS.zMin) },
+        uFieldSize: { value: new THREE.Vector2(SNOW_BOUNDS.width, SNOW_BOUNDS.depth) },
+        uCenter: { value: new THREE.Vector2(0, -17) },
+        uStampSize: { value: new THREE.Vector2(4, 2) },
+        uCosA: { value: 1 },
+        uSinA: { value: 0 },
+        uTextField: { value: null },
+      },
+      depthTest: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      transparent: true,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.MaxEquation,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+    });
+    this.textStampMesh = new THREE.Mesh(geo, this.textStampMaterial);
+    this.textStampMesh.frustumCulled = false;
+    this.textStampScene.add(this.textStampMesh);
+  }
+
+  /**
+   * Stamps a precomputed RGBA (depth, rim, crumbZone) text DataTexture directly into
+   * the GPU snow heightmap FBO at (centerX, centerZ) rotated by angleRad.
+   */
+  stampTextField({ texture, centerX, centerZ, worldWidth, worldHeight, angleRad = 0 }) {
+    if (!texture || worldWidth <= 0 || worldHeight <= 0) return;
+    this.flushStamps();
+    this._ensureTextStampPipeline();
+
+    const u = this.textStampMaterial.uniforms;
+    u.uCenter.value.set(centerX, centerZ);
+    u.uStampSize.value.set(worldWidth, worldHeight);
+    u.uCosA.value = Math.cos(angleRad);
+    u.uSinA.value = Math.sin(angleRad);
+    u.uTextField.value = texture;
+
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevAutoClear = this.renderer.autoClear;
+
+    this.renderer.setRenderTarget(this.heightRT);
+    this.renderer.autoClear = false;
+    this.renderer.render(this.textStampScene, this.stampCamera);
+
+    u.uTextField.value = null;
+    this.renderer.autoClear = prevAutoClear;
+    this.renderer.setRenderTarget(prevTarget);
+  }
+
   resize(width, height, pixelRatio) {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -1304,6 +1431,13 @@ export class SnowEngine {
       this.copyMesh = null;
       this.copyMaterial = null;
       this.copyScene = null;
+    }
+    if (this.textStampMesh) {
+      this.textStampMesh.geometry.dispose();
+      this.textStampMaterial.dispose();
+      this.textStampMesh = null;
+      this.textStampMaterial = null;
+      this.textStampScene = null;
     }
     this.stampMesh.geometry.dispose();
     Object.values(this.stampMaterials).forEach((m) => m.dispose());
