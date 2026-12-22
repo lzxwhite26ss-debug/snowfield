@@ -428,13 +428,13 @@ export class DriedFishManager {
    * Computes safe front-mid-back snowfield landing coordinates so the cat can always reach the fish.
    */
   _clampLandingTarget(worldX, worldZ) {
-    const z = clamp(worldZ, -19.2, -12.3);
+    const z = clamp(worldZ, -21.2, -10.2);
     const camPos = this.camera.position;
-    const dist = Math.hypot(camPos.y, -z);
+    const dist = Math.hypot(camPos.y, camPos.z - z);
     const halfH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) * 0.5) * dist;
     const halfW = halfH * this.camera.aspect;
-    const xMargin = Math.max(0.75, halfW * 0.14);
-    const xLimit = Math.max(0.60, Math.min(8.2, halfW - xMargin));
+    const xMargin = Math.max(0.75, halfW * 0.12);
+    const xLimit = Math.max(0.60, Math.min(12.5, halfW - xMargin));
     return {
       x: clamp(worldX, -xLimit, xLimit),
       z,
@@ -450,10 +450,11 @@ export class DriedFishManager {
 
     const target = this._clampLandingTarget(targetX, targetZ);
 
-    // Launch from lower-foreground tossing arc so the parabola reads clearly in perspective
+    // Launch from lower-foreground tossing arc so the parabola reads clearly at any zoom level
+    const camZ = this.camera.position.z;
     const startX = target.x * 0.35 + (Math.random() - 0.5) * 0.6;
     const startY = 3.5;
-    const startZ = -8.6;
+    const startZ = Math.min(-8.6, camZ - 2.6);
 
     const gravity = -24.0;
     const flightTime = 0.54;

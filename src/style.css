@@ -454,7 +454,153 @@ body {
   outline-offset: 2px;
 }
 
-/* Compact spacing on narrow screens so all tools feel comfortable & scrollable */
+/* === Right-Side Retro Pixel Zoom Slider (Map Zoom + Proportional Brush Scaling) === */
+.snowfield-zoom-control {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right, 16px));
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.zoom-step-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--retro-white);
+  border: 2px solid var(--retro-ink);
+  border-radius: 0;
+  box-shadow:
+    2px 2px 0 var(--retro-ink),
+    inset -1px -1px 0 var(--retro-shade),
+    inset 1px 1px 0 var(--retro-white);
+  cursor: pointer;
+  outline: none;
+  touch-action: none;
+  transition: transform 60ms steps(2);
+}
+
+.zoom-step-btn:hover:not(:disabled) {
+  background-color: #eef4fc;
+}
+
+.zoom-step-btn:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--retro-ink);
+}
+
+.zoom-step-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.zoom-step-btn:focus-visible {
+  outline: 2px dotted var(--retro-ink);
+  outline-offset: 2px;
+}
+
+.zoom-track-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  padding: 4px 0;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.zoom-track {
+  position: relative;
+  width: 10px;
+  height: 152px;
+  background-color: var(--retro-surface);
+  border: 2px solid var(--retro-ink);
+  box-shadow:
+    2px 2px 0 var(--retro-ink),
+    inset 1px 1px 0 var(--retro-shade);
+  outline: none;
+  touch-action: none;
+}
+
+.zoom-track:focus-visible {
+  outline: 2px dotted var(--retro-ink);
+  outline-offset: 4px;
+}
+
+.zoom-track-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 50%;
+  background-color: #7fb2e6;
+  pointer-events: none;
+}
+
+.zoom-default-tick {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  height: 2px;
+  transform: translateY(50%);
+  background-color: var(--retro-ink);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.zoom-thumb {
+  position: absolute;
+  left: 50%;
+  bottom: 50%;
+  transform: translate(-50%, 50%);
+  width: 24px;
+  height: 14px;
+  background-color: var(--retro-white);
+  border: 2px solid var(--retro-ink);
+  box-shadow:
+    2px 2px 0 var(--retro-ink),
+    inset 1px 1px 0 var(--retro-white),
+    inset -1px -1px 0 var(--retro-shade);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Classic retro OS 3-dot/bar thumb grip */
+.zoom-thumb::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--retro-ink) 0px,
+    var(--retro-ink) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+.snowfield-zoom-control.is-dragging .zoom-thumb {
+  background-color: #eef4fc;
+  box-shadow: 1px 1px 0 var(--retro-ink);
+}
+
+/* === Mobile Portrait Layout (<= 640px wide, portrait) === */
 @media (max-width: 640px) {
   .snowfield-toolbar {
     bottom: max(10px, env(safe-area-inset-bottom, 10px));
@@ -475,6 +621,21 @@ body {
     height: 38px;
   }
 
+  .snowfield-zoom-control {
+    right: max(10px, env(safe-area-inset-right, 10px));
+    top: 46%;
+    gap: 7px;
+  }
+
+  .zoom-step-btn {
+    width: 26px;
+    height: 26px;
+  }
+
+  .zoom-track {
+    height: 132px;
+  }
+
   .retro-dialog {
     width: calc(100vw - 24px);
   }
@@ -482,5 +643,165 @@ body {
   .retro-dialog-body {
     padding: 12px;
     gap: 12px;
+  }
+}
+
+/* === Mobile Landscape Layout (auto-detected rotated phone: bottom toolbar + right zoom slider) === */
+:root[data-device-layout='mobile-landscape'] .snowfield-toolbar {
+  left: 50%;
+  bottom: max(6px, env(safe-area-inset-bottom, 6px));
+  transform: translateX(-50%);
+  max-width: calc(100vw - max(16px, env(safe-area-inset-left, 0px)) - max(16px, env(safe-area-inset-right, 0px)));
+}
+
+:root[data-device-layout='mobile-landscape'] .toolbar-scroll-track {
+  gap: 14px;
+  padding: 2px 4px 4px 4px;
+}
+
+:root[data-device-layout='mobile-landscape'] .toolbar-group {
+  gap: 3px;
+}
+
+:root[data-device-layout='mobile-landscape'] .tool-btn {
+  width: 34px;
+  height: 34px;
+}
+
+:root[data-device-layout='mobile-landscape'] .tool-pixel-icon {
+  width: 24px;
+  height: 24px;
+}
+
+:root[data-device-layout='mobile-landscape'] .snowfield-zoom-control {
+  right: max(10px, env(safe-area-inset-right, 10px));
+  top: calc((100dvh - 46px) / 2);
+  transform: translateY(-50%);
+  gap: 5px;
+}
+
+:root[data-device-layout='mobile-landscape'] .zoom-step-btn {
+  width: 25px;
+  height: 25px;
+}
+
+:root[data-device-layout='mobile-landscape'] .zoom-track-wrap {
+  width: 34px;
+  padding: 2px 0;
+}
+
+:root[data-device-layout='mobile-landscape'] .zoom-track {
+  width: 9px;
+  height: clamp(82px, 34dvh, 128px);
+}
+
+:root[data-device-layout='mobile-landscape'] .zoom-thumb {
+  width: 22px;
+  height: 13px;
+}
+
+:root[data-device-layout='mobile-landscape'] .snowfield-undo-btn {
+  top: max(8px, env(safe-area-inset-top, 8px));
+  padding: 5px 10px 5px 8px;
+  font-size: 10px;
+}
+
+:root[data-device-layout='mobile-landscape'] .retro-dialog {
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100dvh - 20px);
+}
+
+:root[data-device-layout='mobile-landscape'] .retro-dialog-body {
+  padding: 10px 12px 12px 12px;
+  gap: 8px;
+}
+
+:root[data-device-layout='mobile-landscape'] .retro-media-frame {
+  padding: 6px;
+}
+
+:root[data-device-layout='mobile-landscape'] .retro-photo-preview,
+:root[data-device-layout='mobile-landscape'] .retro-video-preview {
+  max-height: min(48dvh, 210px);
+}
+
+/* CSS media-query fallback for first paint before JS orientation attribute runs */
+@media (orientation: landscape) and (max-height: 540px) {
+  .snowfield-toolbar {
+    left: 50%;
+    bottom: max(6px, env(safe-area-inset-bottom, 6px));
+    transform: translateX(-50%);
+    max-width: calc(100vw - max(16px, env(safe-area-inset-left, 0px)) - max(16px, env(safe-area-inset-right, 0px)));
+  }
+
+  .toolbar-scroll-track {
+    gap: 14px;
+    padding: 2px 4px 4px 4px;
+  }
+
+  .toolbar-group {
+    gap: 3px;
+  }
+
+  .tool-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .tool-pixel-icon {
+    width: 24px;
+    height: 24px;
+  }
+
+  .snowfield-zoom-control {
+    right: max(10px, env(safe-area-inset-right, 10px));
+    top: calc((100dvh - 46px) / 2);
+    transform: translateY(-50%);
+    gap: 5px;
+  }
+
+  .zoom-step-btn {
+    width: 25px;
+    height: 25px;
+  }
+
+  .zoom-track-wrap {
+    width: 34px;
+    padding: 2px 0;
+  }
+
+  .zoom-track {
+    width: 9px;
+    height: clamp(82px, 34dvh, 128px);
+  }
+
+  .zoom-thumb {
+    width: 22px;
+    height: 13px;
+  }
+
+  .snowfield-undo-btn {
+    top: max(8px, env(safe-area-inset-top, 8px));
+    padding: 5px 10px 5px 8px;
+    font-size: 10px;
+  }
+
+  .retro-dialog {
+    width: min(420px, calc(100vw - 32px));
+    max-height: calc(100dvh - 20px);
+  }
+
+  .retro-dialog-body {
+    padding: 10px 12px 12px 12px;
+    gap: 8px;
+  }
+
+  .retro-media-frame {
+    padding: 6px;
+  }
+
+  .retro-photo-preview,
+  .retro-video-preview {
+    max-height: min(48dvh, 210px);
   }
 }

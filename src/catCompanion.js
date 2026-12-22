@@ -887,13 +887,13 @@ export class SnowCatCompanion {
   _getSafeWanderBounds(z) {
     const zClamped = clamp(z, -19.4, -12.6);
     const camPos = this.camera.position;
-    const dist = Math.hypot(camPos.y, -zClamped);
+    const dist = Math.hypot(camPos.y, camPos.z - zClamped);
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const halfH = Math.tan(vFovRad * 0.5) * dist;
     const halfW = halfH * this.camera.aspect;
     // Account for compact 1/2 mascot radius (~0.6 world units) so it strolls freely without clipping edges
-    const xMargin = Math.max(0.68, halfW * 0.14);
-    const xLimit = Math.max(0.65, Math.min(8.4, halfW - xMargin));
+    const xMargin = Math.max(0.68, halfW * 0.12);
+    const xLimit = Math.max(0.65, Math.min(12.5, halfW - xMargin));
     return { xMin: -xLimit, xMax: xLimit, zMin: -19.2, zMax: -12.6 };
   }
 

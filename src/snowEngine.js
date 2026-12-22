@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 
-const FBO_SIZE = 2048;
+const BASE_FBO_HEIGHT = 2048;
 const MAX_STAMPS_PER_BATCH = 512;
+
+export const ZOOM_CONFIG = {
+  min: 0.48,
+  max: 1.60,
+  default: 1.0,
+};
 
 // Shader tool IDs passed in aStampMeta.x
 export const STAMP_TOOLS = {
@@ -24,21 +30,20 @@ export const STAMP_BLEND = {
 };
 
 // Calibrated perspective camera:
-// - FOV 30deg, pitch 35deg down, height 12.5
-// - Upper ~18% sky fading softly to horizon (z = -26.5)
-// - Near-to-far perspective ratio ~1.8 : 1 so foreground finger strokes are ~2/3 of Phase 1
-//   (comfortable for writing!) while far strokes keep the same crisp readability.
+// - FOV 30deg, pitch 35deg down, base height 12.5 at zoom 1.0
+// - Zooming dollies along the 35deg look ray around the snowfield pivot so the map and
+//   brushes scale proportionally while keeping near-to-far perspective & horizon crisp.
 const CAMERA_CONFIG = {
   fov: 30,
   height: 12.5,
   pitchDeg: 35,
 };
 
-// High-density interactive FBO world bounds (2048x2048 over 42 x 18 units = ultra-crisp paw toes!)
+// High-density interactive FBO world bounds (4096x2048 over 64 x 34 units = isotropic ~62 texels/unit!)
 export const SNOW_BOUNDS = {
-  width: 42.0,
-  zMin: -27.5,
-  zMax: -9.5,
+  width: 64.0,
+  zMin: -36.5,
+  zMax: -2.5,
   get depth() {
     return this.zMax - this.zMin;
   },
@@ -483,6 +488,11 @@ const SNOW_FRAGMENT_SHADER = /* glsl */ `
   uniform vec2 uFieldSize;
   uniform float uTime;
   uniform float uNight;
+  uniform float uNearZ;
+  uniform float uHorizonMistStart;
+  uniform float uHorizonMistEnd;
+  uniform float uHorizonAlphaStart;
+  uniform float uHorizonAlphaEnd;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(234.34, 435.345));
@@ -527,7 +537,7 @@ const SNOW_FRAGMENT_SHADER = /* glsl */ `
     float effectiveClumps = rawClumps * (1.0 - smoothstep(0.06, 0.28, depth));
 
     // Distance factor: 0 near bottom foreground, 1 near far horizon
-    float distFactor = clamp((-vWorldPos.z - 10.2) / 16.8, 0.0, 1.0);
+    float distFactor = clamp((-vWorldPos.z - uNearZ) / max(uHorizonMistEnd - uNearZ, 1.0), 0.0, 1.0);
 
     // Finer isotropic finite-difference steps so delicate cat paw toes & twigs resolve razor-sharp
     float epsFine = 0.032;
@@ -646,12 +656,12 @@ const SNOW_FRAGMENT_SHADER = /* glsl */ `
     nightCol += (col - vec3(lum)) * 0.25 + max(lum - 0.95, 0.0) * 3.0;
     col = mix(col, nightCol, uNight);
 
-    // 5. Seamless horizon mist dissolve into the sky
+    // 5. Seamless horizon mist dissolve into the sky (scales cleanly with map zoom)
     vec3 horizonMist = mix(vec3(0.863, 0.894, 0.933), vec3(0.235, 0.267, 0.455), uNight);
-    float mistAmount = smoothstep(22.0, 27.1, -vWorldPos.z);
+    float mistAmount = smoothstep(uHorizonMistStart, uHorizonMistEnd, -vWorldPos.z);
     col = mix(col, horizonMist, mistAmount * 0.96);
 
-    float edgeAlpha = 1.0 - smoothstep(26.4, 27.45, -vWorldPos.z);
+    float edgeAlpha = 1.0 - smoothstep(uHorizonAlphaStart, uHorizonAlphaEnd, -vWorldPos.z);
 
     gl_FragColor = vec4(col, edgeAlpha);
   }
@@ -670,7 +680,7 @@ const SNOWFALL_VERTEX_SHADER = /* glsl */ `
   void main() {
     vec3 pos = position;
 
-    float fallSpan = 16.5;
+    float fallSpan = 22.0;
     float y = mod(pos.y - uTime * aSpeed, fallSpan);
     pos.y = y;
 
@@ -684,8 +694,8 @@ const SNOWFALL_VERTEX_SHADER = /* glsl */ `
     gl_PointSize = clamp(size, 1.2 * uPixelRatio, 4.6 * uPixelRatio);
 
     float groundFade = smoothstep(0.0, 1.2, pos.y);
-    float topFade = 1.0 - smoothstep(14.5, 16.5, pos.y);
-    float depthFade = 1.0 - smoothstep(22.0, 32.0, dist);
+    float topFade = 1.0 - smoothstep(19.5, 22.0, pos.y);
+    float depthFade = 1.0 - smoothstep(32.0, 56.0, dist);
     vAlpha = (0.42 + 0.42 * fract(aPhase)) * groundFade * topFade * (0.45 + 0.55 * depthFade);
 
     gl_Position = projectionMatrix * mvPosition;
@@ -733,8 +743,19 @@ export class SnowEngine {
       CAMERA_CONFIG.fov,
       window.innerWidth / window.innerHeight,
       0.5,
-      120
+      160
     );
+
+    const pitchRad = THREE.MathUtils.degToRad(CAMERA_CONFIG.pitchDeg);
+    this._baseLookZ = -CAMERA_CONFIG.height / Math.tan(pitchRad);
+    this._baseNearTan = Math.tan(THREE.MathUtils.degToRad(CAMERA_CONFIG.pitchDeg + CAMERA_CONFIG.fov * 0.5));
+    this.zoom = ZOOM_CONFIG.default;
+    this._nearZ = 10.2;
+    this._horizonMistStart = 22.0;
+    this._horizonMistEnd = 27.1;
+    this._horizonAlphaStart = 26.4;
+    this._horizonAlphaEnd = 27.45;
+
     this._setupCamera();
     this._setupSceneLights();
 
@@ -742,6 +763,13 @@ export class SnowEngine {
     this.snowPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this._ndc = new THREE.Vector2();
     this._hitPoint = new THREE.Vector3();
+
+    const maxTexSize =
+      this.renderer.capabilities && this.renderer.capabilities.maxTextureSize
+        ? this.renderer.capabilities.maxTextureSize
+        : 2048;
+    this.fboWidth = maxTexSize >= 4096 ? 4096 : 2048;
+    this.fboHeight = BASE_FBO_HEIGHT;
 
     this._rtOptions = {
       format: THREE.RGBAFormat,
@@ -753,7 +781,7 @@ export class SnowEngine {
       depthBuffer: false,
       stencilBuffer: false,
     };
-    this.heightRT = new THREE.WebGLRenderTarget(FBO_SIZE, FBO_SIZE, this._rtOptions);
+    this.heightRT = new THREE.WebGLRenderTarget(this.fboWidth, this.fboHeight, this._rtOptions);
     this.backupRT = null;
     this.hasSnapshot = false;
     this.copyScene = null;
@@ -775,16 +803,60 @@ export class SnowEngine {
     this._setupSky();
     this._setupSnowMesh();
     this._setupSnowfall();
+    this.setZoom(this.zoom);
 
     this.clearSnow();
   }
 
   _setupCamera() {
-    const pitchRad = THREE.MathUtils.degToRad(CAMERA_CONFIG.pitchDeg);
-    const lookZ = -CAMERA_CONFIG.height / Math.tan(pitchRad);
-    this.camera.position.set(0, CAMERA_CONFIG.height, 0);
-    this.camera.lookAt(0, 0, lookZ);
+    this._applyCameraZoom(this.zoom);
+  }
+
+  _applyCameraZoom(zoomValue) {
+    const z = THREE.MathUtils.clamp(zoomValue, ZOOM_CONFIG.min, ZOOM_CONFIG.max);
+    this.zoom = z;
+
+    // Dolly camera along the calibrated 35deg look ray around the snowfield pivot (0, 0, _baseLookZ).
+    // At z = 1.0 -> (0, 12.5, 0) exact Phase 1-3 framing; z < 1 zooms out for spacious writing; z > 1 zooms in.
+    const inv = 1.0 / z;
+    const camY = CAMERA_CONFIG.height * inv;
+    const camZ = this._baseLookZ * (1.0 - inv);
+
+    this.camera.position.set(0, camY, camZ);
+    this.camera.lookAt(0, 0, this._baseLookZ);
     this.camera.updateMatrixWorld(true);
+
+    // Keep foreground near-Z & horizon mist proportional so the sky stays ~16%-18% when zooming out
+    // while never clipping existing far drawings when zooming in.
+    const bottomWorldZ = camZ - camY / this._baseNearTan;
+    this._nearZ = Math.max(2.5, -bottomWorldZ);
+
+    const outZoom = Math.min(z, 1.0);
+    const horizonEnd = THREE.MathUtils.clamp(
+      -this._baseLookZ + 9.598 / outZoom,
+      27.45,
+      -SNOW_BOUNDS.zMin - 0.3
+    );
+    this._horizonAlphaEnd = horizonEnd;
+    this._horizonAlphaStart = horizonEnd - 1.05;
+    this._horizonMistEnd = horizonEnd - 0.35;
+    this._horizonMistStart = horizonEnd - 5.45;
+
+    if (this.snowMaterial) {
+      this.snowMaterial.uniforms.uNearZ.value = this._nearZ;
+      this.snowMaterial.uniforms.uHorizonMistStart.value = this._horizonMistStart;
+      this.snowMaterial.uniforms.uHorizonMistEnd.value = this._horizonMistEnd;
+      this.snowMaterial.uniforms.uHorizonAlphaStart.value = this._horizonAlphaStart;
+      this.snowMaterial.uniforms.uHorizonAlphaEnd.value = this._horizonAlphaEnd;
+    }
+  }
+
+  setZoom(zoomValue) {
+    this._applyCameraZoom(zoomValue);
+  }
+
+  getZoom() {
+    return this.zoom;
   }
 
   _setupSceneLights() {
@@ -897,12 +969,12 @@ export class SnowEngine {
   }
 
   _setupSnowMesh() {
-    const meshWidth = 88.0;
-    const meshDepth = SNOW_BOUNDS.depth + 2.5;
+    const meshWidth = 136.0;
+    const meshDepth = SNOW_BOUNDS.depth + 6.0;
     const geo = new THREE.PlaneGeometry(meshWidth, meshDepth, 1, 1);
     geo.rotateX(-Math.PI / 2);
 
-    const centerZ = (SNOW_BOUNDS.zMin + (SNOW_BOUNDS.zMax + 2.5)) * 0.5;
+    const centerZ = (SNOW_BOUNDS.zMin - 1.5 + (SNOW_BOUNDS.zMax + 4.5)) * 0.5;
 
     this.snowMaterial = new THREE.ShaderMaterial({
       vertexShader: SNOW_VERTEX_SHADER,
@@ -913,6 +985,11 @@ export class SnowEngine {
         uFieldSize: { value: new THREE.Vector2(SNOW_BOUNDS.width, SNOW_BOUNDS.depth) },
         uTime: { value: 0 },
         uNight: { value: 0 },
+        uNearZ: { value: this._nearZ },
+        uHorizonMistStart: { value: this._horizonMistStart },
+        uHorizonMistEnd: { value: this._horizonMistEnd },
+        uHorizonAlphaStart: { value: this._horizonAlphaStart },
+        uHorizonAlphaEnd: { value: this._horizonAlphaEnd },
       },
       transparent: true,
       depthWrite: true,
@@ -925,8 +1002,8 @@ export class SnowEngine {
   }
 
   _setupSnowfall() {
-    const isNarrowMobile = window.innerWidth <= 640;
-    const count = isNarrowMobile ? 260 : 420;
+    const isNarrowMobile = Math.min(window.innerWidth, window.innerHeight) <= 640;
+    const count = isNarrowMobile ? 280 : 440;
     const positions = new Float32Array(count * 3);
     const speeds = new Float32Array(count);
     const phases = new Float32Array(count);
@@ -939,9 +1016,9 @@ export class SnowEngine {
     };
 
     for (let i = 0; i < count; i++) {
-      positions[i * 3 + 0] = (rand() - 0.5) * 44.0;
-      positions[i * 3 + 1] = rand() * 16.5;
-      positions[i * 3 + 2] = -6.5 - rand() * 23.0;
+      positions[i * 3 + 0] = (rand() - 0.5) * 66.0;
+      positions[i * 3 + 1] = rand() * 22.0;
+      positions[i * 3 + 2] = -2.0 - rand() * 34.0;
 
       speeds[i] = 0.50 + rand() * 0.60;
       phases[i] = rand() * Math.PI * 2.0;
@@ -974,7 +1051,7 @@ export class SnowEngine {
 
   _ensureCopyPipeline() {
     if (!this.backupRT) {
-      this.backupRT = new THREE.WebGLRenderTarget(FBO_SIZE, FBO_SIZE, this._rtOptions);
+      this.backupRT = new THREE.WebGLRenderTarget(this.fboWidth, this.fboHeight, this._rtOptions);
     }
     if (!this.copyScene) {
       this.copyScene = new THREE.Scene();
@@ -1076,13 +1153,15 @@ export class SnowEngine {
 
     const x = hit.x;
     const z = hit.z;
+    const farLimitZ = Math.max(SNOW_BOUNDS.zMin + 0.4, -this._horizonAlphaStart);
     const inSnow =
-      z >= SNOW_BOUNDS.zMin + 0.5 &&
+      z >= farLimitZ &&
       z <= SNOW_BOUNDS.zMax &&
       x >= SNOW_BOUNDS.xMin &&
       x <= SNOW_BOUNDS.xMax;
 
-    const depthFactor = THREE.MathUtils.clamp((-z - 10.2) / 16.5, 0, 1);
+    const spanZ = Math.max(this._horizonAlphaEnd - this._nearZ, 1.0);
+    const depthFactor = THREE.MathUtils.clamp((-z - this._nearZ) / spanZ, 0, 1);
 
     return { x, z, depthFactor, inSnow };
   }

@@ -1,6 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
-import { SnowEngine, STAMP_TOOLS, STAMP_BLEND } from './snowEngine.js';
+import { SnowEngine, STAMP_TOOLS, STAMP_BLEND, ZOOM_CONFIG } from './snowEngine.js';
 import { ToolCursorRenderer, SnowSculptureManager } from './models3D.js';
 import { SnowCatCompanion } from './catCompanion.js';
 import { DriedFishManager } from './fishTreat.js';
@@ -120,6 +120,9 @@ class SnowfieldApp {
     this.fishManager = new DriedFishManager(this.snowEngine.scene, this.snowEngine.camera);
     this.audio = new SnowAudio();
     this.ui = new SnowUI({
+      zoomMin: ZOOM_CONFIG.min,
+      zoomMax: ZOOM_CONFIG.max,
+      zoomDefault: ZOOM_CONFIG.default,
       onToolChange: (toolId) => this._handleToolChange(toolId),
       onPhoto: () => this._handlePhoto(),
       onRecordToggle: () => this._handleRecordToggle(),
@@ -127,6 +130,8 @@ class SnowfieldApp {
       onDayNightToggle: () => this._handleDayNightToggle(),
       onReset: () => this._handleReset(),
       onUndo: () => this._handleUndo(),
+      onZoomChange: (zoom) => this._handleZoomChange(zoom),
+      onLayoutChange: () => this._scheduleResizeSync(),
     });
 
     this.ui.init(this.container);
@@ -134,6 +139,11 @@ class SnowfieldApp {
     this.fishManager.onCooldownChange = (locked) => {
       this.ui.setToolCooldown('driedFish', locked);
     };
+
+    // Map zoom & proportional brush scaling state
+    this.zoomTarget = ZOOM_CONFIG.default;
+    this.zoomCurrent = ZOOM_CONFIG.default;
+    this._resizeSyncTimers = [];
 
     // Active tool & pointer interaction state
     this.activeTool = TOOL_CONFIGS.finger;
@@ -450,19 +460,67 @@ class SnowfieldApp {
     this.audio.playToolSelect('undo');
   }
 
+  _handleZoomChange(zoom) {
+    this.zoomTarget = THREE.MathUtils.clamp(zoom, ZOOM_CONFIG.min, ZOOM_CONFIG.max);
+  }
+
+  setZoom(zoom) {
+    const clamped = THREE.MathUtils.clamp(zoom, ZOOM_CONFIG.min, ZOOM_CONFIG.max);
+    this.zoomTarget = clamped;
+    this.zoomCurrent = clamped;
+    this.snowEngine.setZoom(clamped);
+    this.toolCursor.setZoom(clamped);
+    this.ui.setZoom(clamped);
+  }
+
+  _scheduleResizeSync() {
+    if (this._onResize) {
+      this._onResize();
+      for (const delay of [100, 280]) {
+        const tid = setTimeout(() => {
+          if (this._onResize) this._onResize();
+        }, delay);
+        this._resizeSyncTimers.push(tid);
+      }
+    }
+  }
+
   _bindEvents() {
     const canvas = this.renderer.domElement;
 
     this._onResize = () => {
-      this.width = window.innerWidth;
-      this.height = window.innerHeight;
-      this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (nextW <= 0 || nextH <= 0) return;
+
+      this.width = nextW;
+      this.height = nextH;
+      this.pixelRatio = nextDpr;
 
       this.renderer.setPixelRatio(this.pixelRatio);
       this.renderer.setSize(this.width, this.height);
       this.snowEngine.resize(this.width, this.height, this.pixelRatio);
       this.toolCursor.resize(this.width, this.height);
       this.cat.handleResize();
+    };
+
+    this._onOrientationChange = () => {
+      this._scheduleResizeSync();
+    };
+
+    this._onWheel = (e) => {
+      if (this.ui.isDialogOpen()) return;
+      if (Math.abs(e.deltaY) < 0.5) return;
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0012);
+      const nextZoom = THREE.MathUtils.clamp(
+        this.zoomTarget * factor,
+        ZOOM_CONFIG.min,
+        ZOOM_CONFIG.max
+      );
+      this.zoomTarget = nextZoom;
+      this.ui.setZoom(nextZoom);
     };
 
     this._onFirstGesture = () => {
@@ -910,6 +968,13 @@ class SnowfieldApp {
     window.addEventListener('pointerdown', this._onFirstGesture, true);
     window.addEventListener('keydown', this._onFirstGesture, true);
     window.addEventListener('resize', this._onResize);
+    window.addEventListener('orientationchange', this._onOrientationChange);
+    if (window.screen && window.screen.orientation && typeof window.screen.orientation.addEventListener === 'function') {
+      window.screen.orientation.addEventListener('change', this._onOrientationChange);
+    }
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+      window.visualViewport.addEventListener('resize', this._onResize);
+    }
     canvas.addEventListener('pointerdown', this._onPointerDown, { passive: false });
     canvas.addEventListener('pointermove', this._onPointerMove, { passive: false });
     canvas.addEventListener('pointerup', this._onPointerUp);
@@ -917,6 +982,7 @@ class SnowfieldApp {
     canvas.addEventListener('pointerleave', this._onPointerLeave);
     canvas.addEventListener('contextmenu', this._onContextMenu);
     canvas.addEventListener('touchmove', this._onTouchMove, { passive: false });
+    canvas.addEventListener('wheel', this._onWheel, { passive: false });
   }
 
   _startLoop() {
@@ -926,6 +992,17 @@ class SnowfieldApp {
       const dt = Math.min((now - lastTime) * 0.001, 0.05);
       lastTime = now;
       const elapsed = this.clock.getElapsedTime();
+
+      // Smooth responsive camera & proportional cursor zoom
+      if (Math.abs(this.zoomCurrent - this.zoomTarget) > 0.0005) {
+        const lerpFactor = 1 - Math.exp(-22 * dt);
+        this.zoomCurrent += (this.zoomTarget - this.zoomCurrent) * lerpFactor;
+        if (Math.abs(this.zoomCurrent - this.zoomTarget) <= 0.0005) {
+          this.zoomCurrent = this.zoomTarget;
+        }
+        this.snowEngine.setZoom(this.zoomCurrent);
+        this.toolCursor.setZoom(this.zoomCurrent);
+      }
 
       // Near-instant soft fade between day & night (~0.28s)
       if (Math.abs(this.nightProgress - this.nightTarget) > 0.0005) {
@@ -960,6 +1037,10 @@ class SnowfieldApp {
   dispose() {
     this._clearLongPressTimer();
     this._clearCatHoldTimer();
+    for (const tid of this._resizeSyncTimers) {
+      clearTimeout(tid);
+    }
+    this._resizeSyncTimers.length = 0;
     if (this.isRecording) {
       this._stopRecording();
     }
@@ -971,6 +1052,13 @@ class SnowfieldApp {
     window.removeEventListener('pointerdown', this._onFirstGesture, true);
     window.removeEventListener('keydown', this._onFirstGesture, true);
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('orientationchange', this._onOrientationChange);
+    if (window.screen && window.screen.orientation && typeof window.screen.orientation.removeEventListener === 'function') {
+      window.screen.orientation.removeEventListener('change', this._onOrientationChange);
+    }
+    if (window.visualViewport && typeof window.visualViewport.removeEventListener === 'function') {
+      window.visualViewport.removeEventListener('resize', this._onResize);
+    }
     canvas.removeEventListener('pointerdown', this._onPointerDown);
     canvas.removeEventListener('pointermove', this._onPointerMove);
     canvas.removeEventListener('pointerup', this._onPointerUp);
@@ -978,6 +1066,7 @@ class SnowfieldApp {
     canvas.removeEventListener('pointerleave', this._onPointerLeave);
     canvas.removeEventListener('contextmenu', this._onContextMenu);
     canvas.removeEventListener('touchmove', this._onTouchMove);
+    canvas.removeEventListener('wheel', this._onWheel);
 
     this.ui.dispose();
     this.audio.dispose();

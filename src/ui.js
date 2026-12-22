@@ -521,6 +521,36 @@ function triggerBlobDownload(url, filename) {
   document.body.removeChild(a);
 }
 
+function createZoomGlyphSvg(kind) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 9 9');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const fill = '#181D26';
+  const hBar = document.createElementNS(ns, 'rect');
+  hBar.setAttribute('x', '1');
+  hBar.setAttribute('y', '4');
+  hBar.setAttribute('width', '7');
+  hBar.setAttribute('height', '1');
+  hBar.setAttribute('fill', fill);
+  svg.appendChild(hBar);
+
+  if (kind === 'plus') {
+    const vBar = document.createElementNS(ns, 'rect');
+    vBar.setAttribute('x', '4');
+    vBar.setAttribute('y', '1');
+    vBar.setAttribute('width', '1');
+    vBar.setAttribute('height', '7');
+    vBar.setAttribute('fill', fill);
+    svg.appendChild(vBar);
+  }
+  return svg;
+}
+
 function stopPropagationAll(el) {
   const stop = (e) => e.stopPropagation();
   el.addEventListener('pointerdown', stop);
@@ -542,6 +572,12 @@ export class SnowUI {
     this.scrollEl = null;
     this.scrollHintBtn = null;
     this.undoBtn = null;
+    this.zoomControlEl = null;
+    this.zoomTrackEl = null;
+    this.zoomFillEl = null;
+    this.zoomThumbEl = null;
+    this.zoomInBtn = null;
+    this.zoomOutBtn = null;
     this.dialogBackdropEl = null;
     this._activeObjectUrl = null;
 
@@ -551,6 +587,16 @@ export class SnowUI {
     this.isRecording = false;
     this.soundEnabled = true;
     this.isNight = false;
+
+    this.zoomMin = typeof callbacks.zoomMin === 'number' ? callbacks.zoomMin : 0.48;
+    this.zoomMax = typeof callbacks.zoomMax === 'number' ? callbacks.zoomMax : 1.60;
+    this.zoomDefault = typeof callbacks.zoomDefault === 'number' ? callbacks.zoomDefault : 1.0;
+    this.zoomValue = this.zoomDefault;
+    this._zoomDragPointerId = null;
+
+    this.layoutMode = 'desktop';
+    this.isLandscape = false;
+    this._orientationTimers = [];
   }
 
   init(mountParent = document.getElementById('app')) {
@@ -669,13 +715,157 @@ export class SnowUI {
     });
     stopPropagationAll(undoBtn);
 
+    // === Right-Side Retro Pixel Zoom Slider (Map Zoom + Proportional Brush Scaling) ===
+    const zoomControl = document.createElement('div');
+    zoomControl.id = 'snowfield-zoom-control';
+    zoomControl.className = 'snowfield-zoom-control';
+    zoomControl.setAttribute('role', 'group');
+    zoomControl.setAttribute('aria-label', '地图与笔触缩放');
+
+    const zoomInBtn = document.createElement('button');
+    zoomInBtn.type = 'button';
+    zoomInBtn.id = 'snowfield-zoom-in';
+    zoomInBtn.className = 'zoom-step-btn';
+    zoomInBtn.setAttribute('aria-label', '放大地图');
+    zoomInBtn.appendChild(createZoomGlyphSvg('plus'));
+    zoomInBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._stepZoom(1);
+    });
+
+    const zoomTrackWrap = document.createElement('div');
+    zoomTrackWrap.className = 'zoom-track-wrap';
+
+    const zoomTrack = document.createElement('div');
+    zoomTrack.id = 'snowfield-zoom-track';
+    zoomTrack.className = 'zoom-track';
+    zoomTrack.setAttribute('role', 'slider');
+    zoomTrack.setAttribute('tabindex', '0');
+    zoomTrack.setAttribute('aria-label', '地图缩放滑杆');
+    zoomTrack.setAttribute('aria-orientation', 'vertical');
+    zoomTrack.setAttribute('aria-valuemin', String(Math.round(this.zoomMin * 100)));
+    zoomTrack.setAttribute('aria-valuemax', String(Math.round(this.zoomMax * 100)));
+    zoomTrack.setAttribute('aria-valuenow', String(Math.round(this.zoomValue * 100)));
+
+    const zoomFill = document.createElement('div');
+    zoomFill.className = 'zoom-track-fill';
+
+    const zoomDefaultTick = document.createElement('div');
+    zoomDefaultTick.className = 'zoom-default-tick';
+    zoomDefaultTick.style.bottom = `${this._zoomToNorm(this.zoomDefault) * 100}%`;
+
+    const zoomThumb = document.createElement('div');
+    zoomThumb.id = 'snowfield-zoom-thumb';
+    zoomThumb.className = 'zoom-thumb';
+
+    zoomTrack.appendChild(zoomFill);
+    zoomTrack.appendChild(zoomDefaultTick);
+    zoomTrack.appendChild(zoomThumb);
+    zoomTrackWrap.appendChild(zoomTrack);
+
+    const zoomOutBtn = document.createElement('button');
+    zoomOutBtn.type = 'button';
+    zoomOutBtn.id = 'snowfield-zoom-out';
+    zoomOutBtn.className = 'zoom-step-btn';
+    zoomOutBtn.setAttribute('aria-label', '缩小地图');
+    zoomOutBtn.appendChild(createZoomGlyphSvg('minus'));
+    zoomOutBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._stepZoom(-1);
+    });
+
+    const updateZoomFromClientY = (clientY, snapDefault = false) => {
+      const rect = zoomTrack.getBoundingClientRect();
+      if (rect.height <= 1) return;
+      const norm = Math.max(0, Math.min(1, (rect.bottom - clientY) / rect.height));
+      let nextZoom = this._normToZoom(norm);
+      if (snapDefault && Math.abs(nextZoom - this.zoomDefault) < 0.022) {
+        nextZoom = this.zoomDefault;
+      }
+      this._applyZoom(nextZoom, true);
+    };
+
+    zoomTrackWrap.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._zoomDragPointerId = e.pointerId;
+      zoomControl.classList.add('is-dragging');
+      if (typeof zoomTrackWrap.setPointerCapture === 'function') {
+        try {
+          zoomTrackWrap.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic pointer capture failure
+        }
+      }
+      updateZoomFromClientY(e.clientY, true);
+    });
+
+    zoomTrackWrap.addEventListener('pointermove', (e) => {
+      if (this._zoomDragPointerId !== e.pointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      updateZoomFromClientY(e.clientY, true);
+    });
+
+    const endZoomDrag = (e) => {
+      if (this._zoomDragPointerId !== e.pointerId) return;
+      e.stopPropagation();
+      this._zoomDragPointerId = null;
+      zoomControl.classList.remove('is-dragging');
+      if (typeof zoomTrackWrap.hasPointerCapture === 'function' && zoomTrackWrap.hasPointerCapture(e.pointerId)) {
+        try {
+          zoomTrackWrap.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore release errors
+        }
+      }
+    };
+
+    zoomTrackWrap.addEventListener('pointerup', endZoomDrag);
+    zoomTrackWrap.addEventListener('pointercancel', endZoomDrag);
+    zoomTrackWrap.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._applyZoom(this.zoomDefault, true);
+    });
+
+    zoomTrack.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        this._stepZoom(1);
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        this._stepZoom(-1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        e.stopPropagation();
+        this._applyZoom(this.zoomDefault, true);
+      }
+    });
+
+    zoomControl.appendChild(zoomInBtn);
+    zoomControl.appendChild(zoomTrackWrap);
+    zoomControl.appendChild(zoomOutBtn);
+    stopPropagationAll(zoomControl);
+
     mountParent.appendChild(dock);
+    mountParent.appendChild(zoomControl);
     mountParent.appendChild(undoBtn);
 
     this.rootEl = dock;
     this.scrollEl = scroller;
     this.scrollHintBtn = scrollHint;
     this.undoBtn = undoBtn;
+    this.zoomControlEl = zoomControl;
+    this.zoomTrackEl = zoomTrack;
+    this.zoomFillEl = zoomFill;
+    this.zoomThumbEl = zoomThumb;
+    this.zoomInBtn = zoomInBtn;
+    this.zoomOutBtn = zoomOutBtn;
+
+    this._renderZoomVisual();
 
     this._updateScrollHint = () => {
       if (!this.scrollEl || !this.scrollHintBtn) return;
@@ -684,7 +874,23 @@ export class SnowUI {
       this.scrollHintBtn.classList.toggle('is-visible', hasMoreRight);
     };
 
-    // Keyboard shortcuts: Escape closes dialog; 1-9 switch drawing tools (strictly NO Ctrl+Z!)
+    this._onViewportUpdate = () => {
+      this.updateLayoutState();
+      this._updateScrollHint();
+    };
+
+    this._onOrientationChange = () => {
+      this._onViewportUpdate();
+      // iOS / Android browsers often finalize innerWidth/innerHeight asynchronously after rotation
+      for (const delay of [90, 260]) {
+        const tid = setTimeout(() => {
+          this._onViewportUpdate();
+        }, delay);
+        this._orientationTimers.push(tid);
+      }
+    };
+
+    // Keyboard shortcuts: Escape closes dialog; 1-9 & 0 switch drawing tools (strictly NO Ctrl+Z!)
     this._onKeyDown = (e) => {
       if (e.key === 'Escape' && this.isDialogOpen()) {
         e.preventDefault();
@@ -703,10 +909,121 @@ export class SnowUI {
     };
 
     scroller.addEventListener('scroll', this._updateScrollHint, { passive: true });
-    window.addEventListener('resize', this._updateScrollHint);
+    window.addEventListener('resize', this._onViewportUpdate);
+    window.addEventListener('orientationchange', this._onOrientationChange);
+    if (window.screen && window.screen.orientation && typeof window.screen.orientation.addEventListener === 'function') {
+      window.screen.orientation.addEventListener('change', this._onOrientationChange);
+    }
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+      window.visualViewport.addEventListener('resize', this._onViewportUpdate);
+    }
     window.addEventListener('keydown', this._onKeyDown);
 
-    requestAnimationFrame(this._updateScrollHint);
+    this.updateLayoutState();
+    requestAnimationFrame(this._onViewportUpdate);
+  }
+
+  _zoomToNorm(zoom) {
+    const minL = Math.log(this.zoomMin);
+    const maxL = Math.log(this.zoomMax);
+    const curL = Math.log(Math.max(this.zoomMin, Math.min(this.zoomMax, zoom)));
+    return Math.max(0, Math.min(1, (curL - minL) / (maxL - minL)));
+  }
+
+  _normToZoom(norm) {
+    const t = Math.max(0, Math.min(1, norm));
+    const minL = Math.log(this.zoomMin);
+    const maxL = Math.log(this.zoomMax);
+    return Math.exp(minL + (maxL - minL) * t);
+  }
+
+  _renderZoomVisual() {
+    const pct = this._zoomToNorm(this.zoomValue) * 100;
+    if (this.zoomFillEl) {
+      this.zoomFillEl.style.height = `${pct}%`;
+    }
+    if (this.zoomThumbEl) {
+      this.zoomThumbEl.style.bottom = `${pct}%`;
+    }
+    if (this.zoomTrackEl) {
+      this.zoomTrackEl.setAttribute('aria-valuenow', String(Math.round(this.zoomValue * 100)));
+    }
+    if (this.zoomInBtn) {
+      this.zoomInBtn.disabled = this.zoomValue >= this.zoomMax - 0.004;
+    }
+    if (this.zoomOutBtn) {
+      this.zoomOutBtn.disabled = this.zoomValue <= this.zoomMin + 0.004;
+    }
+  }
+
+  _applyZoom(zoom, emitCallback = true) {
+    const clamped = Math.max(this.zoomMin, Math.min(this.zoomMax, zoom));
+    this.zoomValue = clamped;
+    this._renderZoomVisual();
+    if (emitCallback && typeof this.callbacks.onZoomChange === 'function') {
+      this.callbacks.onZoomChange(clamped);
+    }
+  }
+
+  _stepZoom(dir) {
+    const norm = this._zoomToNorm(this.zoomValue);
+    const nextNorm = Math.max(0, Math.min(1, norm + dir * 0.14));
+    let nextZoom = this._normToZoom(nextNorm);
+    if (Math.abs(nextZoom - this.zoomDefault) < 0.045) {
+      nextZoom = this.zoomDefault;
+    }
+    this._applyZoom(nextZoom, true);
+  }
+
+  setZoom(zoom) {
+    this._applyZoom(zoom, false);
+  }
+
+  /**
+   * Detects desktop vs mobile portrait vs mobile landscape so rotated phones automatically
+   * keep the toolbar cleanly anchored at the bottom and the zoom slider neatly on the right.
+   */
+  updateLayoutState() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const isLandscape = w > h;
+    const isCoarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    const minSide = Math.min(w, h);
+    const isMobileViewport = minSide <= 600 || (isCoarse && minSide <= 820);
+
+    const nextMode = isMobileViewport
+      ? isLandscape
+        ? 'mobile-landscape'
+        : 'mobile-portrait'
+      : 'desktop';
+
+    const prevMode = this.layoutMode;
+    this.isLandscape = isLandscape;
+    this.layoutMode = nextMode;
+
+    const orientationLabel = isLandscape ? 'landscape' : 'portrait';
+    document.documentElement.dataset.orientation = orientationLabel;
+    document.documentElement.dataset.deviceLayout = nextMode;
+    if (this.mountParent) {
+      this.mountParent.dataset.orientation = orientationLabel;
+      this.mountParent.dataset.deviceLayout = nextMode;
+    }
+
+    if (prevMode !== nextMode && typeof this.callbacks.onLayoutChange === 'function') {
+      this.callbacks.onLayoutChange({
+        mode: nextMode,
+        isLandscape,
+        isMobile: isMobileViewport,
+        width: w,
+        height: h,
+      });
+    }
+
+    return nextMode;
+  }
+
+  getLayoutMode() {
+    return this.layoutMode;
   }
 
   setToolCooldown(toolId, locked) {
@@ -989,24 +1306,45 @@ export class SnowUI {
 
   setVisible(visible) {
     this.visible = Boolean(visible);
+    const displayVal = this.visible ? '' : 'none';
     if (this.rootEl) {
-      this.rootEl.style.display = this.visible ? '' : 'none';
+      this.rootEl.style.display = displayVal;
+    }
+    if (this.zoomControlEl) {
+      this.zoomControlEl.style.display = displayVal;
     }
   }
 
   dispose() {
     this.closeDialog();
+    for (const tid of this._orientationTimers) {
+      clearTimeout(tid);
+    }
+    this._orientationTimers.length = 0;
+
     if (this.scrollEl && this._updateScrollHint) {
       this.scrollEl.removeEventListener('scroll', this._updateScrollHint);
     }
-    if (this._updateScrollHint) {
-      window.removeEventListener('resize', this._updateScrollHint);
+    if (this._onViewportUpdate) {
+      window.removeEventListener('resize', this._onViewportUpdate);
+      if (window.visualViewport && typeof window.visualViewport.removeEventListener === 'function') {
+        window.visualViewport.removeEventListener('resize', this._onViewportUpdate);
+      }
+    }
+    if (this._onOrientationChange) {
+      window.removeEventListener('orientationchange', this._onOrientationChange);
+      if (window.screen && window.screen.orientation && typeof window.screen.orientation.removeEventListener === 'function') {
+        window.screen.orientation.removeEventListener('change', this._onOrientationChange);
+      }
     }
     if (this._onKeyDown) {
       window.removeEventListener('keydown', this._onKeyDown);
     }
     if (this.rootEl && this.rootEl.parentNode) {
       this.rootEl.parentNode.removeChild(this.rootEl);
+    }
+    if (this.zoomControlEl && this.zoomControlEl.parentNode) {
+      this.zoomControlEl.parentNode.removeChild(this.zoomControlEl);
     }
     if (this.undoBtn && this.undoBtn.parentNode) {
       this.undoBtn.parentNode.removeChild(this.undoBtn);
@@ -1017,6 +1355,12 @@ export class SnowUI {
     this.scrollEl = null;
     this.scrollHintBtn = null;
     this.undoBtn = null;
+    this.zoomControlEl = null;
+    this.zoomTrackEl = null;
+    this.zoomFillEl = null;
+    this.zoomThumbEl = null;
+    this.zoomInBtn = null;
+    this.zoomOutBtn = null;
     this.activeDialog = null;
   }
 }

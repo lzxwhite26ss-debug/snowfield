@@ -992,6 +992,7 @@ export class ToolCursorRenderer {
     this.visible = false;
     this.isPressed = false;
     this.depthFactor = 0.3;
+    this.zoomScale = 1.0;
 
     // Tactile press-down + lift spring animation (for Cat Paw, Dog Paw, Stamps)
     this._tapAnimProgress = 1.0; // 0..1 active, >=1 idle
@@ -1006,6 +1007,13 @@ export class ToolCursorRenderer {
     this._needsToolRender = true;
     this._lastPoseKey = '';
 
+    this._updateQuadTransform();
+  }
+
+  setZoom(zoomValue) {
+    const clamped = THREE.MathUtils.clamp(zoomValue, 0.48, 1.60);
+    if (Math.abs(clamped - this.zoomScale) < 0.0005) return;
+    this.zoomScale = clamped;
     this._updateQuadTransform();
   }
 
@@ -1154,7 +1162,7 @@ export class ToolCursorRenderer {
   _updateQuadTransform() {
     const meta = this.activeModel.userData;
     const depthScale = THREE.MathUtils.lerp(1.02, 0.74, this.depthFactor);
-    const quadSize = Math.round((meta.baseSize || 138) * depthScale);
+    const quadSize = Math.round((meta.baseSize || 138) * depthScale * this.zoomScale);
 
     const tipAnchorOffsetX = quadSize * meta.anchorX + 2;
     const tipAnchorOffsetY = quadSize * meta.anchorY + 2;
