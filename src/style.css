@@ -135,6 +135,11 @@ body {
   transform: translate(1px, 1px);
 }
 
+.tool-btn.is-cooldown .tool-pixel-icon {
+  opacity: 0.45;
+  filter: saturate(0.55);
+}
+
 /* Active recording button state: tactile white box with pulsing red indicator */
 .tool-btn.is-recording {
   background-color: var(--retro-white);

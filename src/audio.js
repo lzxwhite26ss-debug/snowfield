@@ -511,6 +511,116 @@ export class SnowAudio {
   }
 
   /**
+   * Light playful toss whoosh when throwing a dried fish treat along its arc.
+   */
+  playFishThrow() {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.whiteBuffer;
+
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520, now);
+    bp.frequency.exponentialRampToValueAtTime(1650, now + 0.12);
+    bp.Q.setValueAtTime(1.4, now);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+
+    src.start(now, Math.random() * 0.4, 0.18);
+  }
+
+  /**
+   * Crisp cute nibble crunch each time the cat takes a bite of the dried fish.
+   */
+  playCatEatBite() {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime;
+
+    [0, 0.065].forEach((offset, idx) => {
+      const t = now + offset;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.grainBuffer;
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime((idx === 0 ? 1850 : 2300) * (0.9 + Math.random() * 0.2), t);
+      bp.Q.setValueAtTime(1.6, t);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.22 : 0.17, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.065);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+
+      src.start(t, Math.random() * 1.4, 0.08);
+    });
+  }
+
+  /**
+   * Cheerful, expressive synthesized "Meow~!" when the cat finishes its dried fish treat.
+   */
+  playCatHappyMeow() {
+    if (!this._canPlay()) return;
+    const now = this.ctx.currentTime;
+
+    // Warm feline fundamental + subtle 2nd harmonic through a vocal-like formant filter
+    const osc1 = this.ctx.createOscillator();
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(560, now);
+    osc1.frequency.exponentialRampToValueAtTime(920, now + 0.11);
+    osc1.frequency.exponentialRampToValueAtTime(840, now + 0.22);
+    osc1.frequency.exponentialRampToValueAtTime(510, now + 0.42);
+
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(1120, now);
+    osc2.frequency.exponentialRampToValueAtTime(1840, now + 0.11);
+    osc2.frequency.exponentialRampToValueAtTime(1020, now + 0.42);
+
+    const formant = this.ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(1250, now);
+    formant.frequency.exponentialRampToValueAtTime(2100, now + 0.13);
+    formant.frequency.exponentialRampToValueAtTime(1100, now + 0.42);
+    formant.Q.setValueAtTime(1.9, now);
+
+    const g1 = this.ctx.createGain();
+    g1.gain.setValueAtTime(0.0001, now);
+    g1.gain.linearRampToValueAtTime(0.20, now + 0.045);
+    g1.gain.setValueAtTime(0.18, now + 0.20);
+    g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
+
+    const g2 = this.ctx.createGain();
+    g2.gain.setValueAtTime(0.0001, now);
+    g2.gain.linearRampToValueAtTime(0.08, now + 0.05);
+    g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.40);
+
+    osc1.connect(formant);
+    osc2.connect(formant);
+    formant.connect(g1);
+    osc1.connect(g2);
+    g1.connect(this.masterGain);
+    g2.connect(this.masterGain);
+
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 0.46);
+    osc2.stop(now + 0.46);
+  }
+
+  /**
    * Creates a fresh MediaStream audio track tapping the master output for MediaRecorder.
    * Returns { track, release } or null if WebAudio is unavailable.
    */

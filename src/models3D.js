@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createLowPolyDriedFish } from './fishTreat.js';
 
 const CURSOR_FBO_SIZE = 64; // Low-res offscreen FBO upscaled with NearestFilter for retro pixelated 3D charm
 
@@ -942,6 +943,7 @@ export class ToolCursorRenderer {
       snowDino: createLowPolyDino(),
       pigeonStamp: createLowPolyPigeonStamp(),
       eraser: createLowPolyEraser(),
+      driedFish: createLowPolyDriedFish(),
     };
 
     for (const [id, model] of Object.entries(this.models)) {

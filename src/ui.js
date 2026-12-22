@@ -12,6 +12,7 @@ export const DRAWING_TOOLS = [
   { id: 'snowDino', key: '7', label: '雪恐龙' },
   { id: 'pigeonStamp', key: '8', label: '鸽子印章' },
   { id: 'eraser', key: '9', label: '橡皮擦' },
+  { id: 'driedFish', key: '0', label: '小鱼干' },
 ];
 
 export const UTILITY_TOOLS = [
@@ -50,7 +51,10 @@ const ICON_PALETTE = {
   y: '#F4C54C',   // Warm sun gold
   z: '#E89538',   // Sun ray amber
   u: '#F5E7A8',   // Soft crescent moon yellow
-  i: '#7FB2E6',   // Frost snowflake blue
+  i: '#7FB2E6',   // Frost snowflake / dried fish sky blue
+  M: '#BFE5D3',   // Dried fish mint-green face & little hands
+  F: '#F39C7B',   // Dried fish coral belly stripes
+  G: '#75C93B',   // Dried fish tiny lime slice green
 };
 
 const PIXEL_ICONS = {
@@ -232,6 +236,26 @@ const PIXEL_ICONS = {
     '................',
     '................',
     '................',
+  ],
+
+  // 10. Dried Fish Treat (sky-blue & white saury + mint face/hands + coral stripes + lime)
+  driedFish: [
+    '...........##...',
+    '..........#wi#..',
+    '.........#wwii#.',
+    '........#wMMii#.',
+    '.......#wM#M#i#.',
+    '......#wwMMMii#.',
+    '.....#wwFFwii#..',
+    '....#wwwFFii#...',
+    '...#wwGFFii#....',
+    '...#wwwFii#.....',
+    '..###wiii#......',
+    '.#ii#iii#.......',
+    '.#ii#iii#.......',
+    '..###.#ii#......',
+    '......#ii#......',
+    '.......##.......',
   ],
 
   // === Utility Group (5 tools) ===
@@ -672,9 +696,9 @@ export class SnowUI {
       const target = e.target;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
-      const idx = Number(e.key) - 1;
-      if (idx >= 0 && idx < DRAWING_TOOLS.length && e.key.length === 1) {
-        this.setActiveTool(DRAWING_TOOLS[idx].id);
+      const matched = DRAWING_TOOLS.find((t) => t.key === e.key);
+      if (matched) {
+        this.setActiveTool(matched.id);
       }
     };
 
@@ -683,6 +707,12 @@ export class SnowUI {
     window.addEventListener('keydown', this._onKeyDown);
 
     requestAnimationFrame(this._updateScrollHint);
+  }
+
+  setToolCooldown(toolId, locked) {
+    const btn = this.toolButtons.get(toolId);
+    if (!btn) return;
+    btn.classList.toggle('is-cooldown', Boolean(locked));
   }
 
   _handleUtilityClick(id) {

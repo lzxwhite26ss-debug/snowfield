@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { SnowEngine, STAMP_TOOLS, STAMP_BLEND } from './snowEngine.js';
 import { ToolCursorRenderer, SnowSculptureManager } from './models3D.js';
 import { SnowCatCompanion } from './catCompanion.js';
+import { DriedFishManager } from './fishTreat.js';
 import { SnowAudio } from './audio.js';
 import { SnowUI } from './ui.js';
 
@@ -84,6 +85,10 @@ const TOOL_CONFIGS = {
     pressure: 0.075, // Smooth partial restoration per pass (requires wiping back & forth)
     stepRatio: 0.28,
   },
+  driedFish: {
+    id: 'driedFish',
+    mode: 'treat',
+  },
 };
 
 const PAW_DRAG_THRESHOLD_PX = 9;
@@ -112,6 +117,7 @@ class SnowfieldApp {
     this.toolCursor = new ToolCursorRenderer(this.renderer);
     this.sculptures = new SnowSculptureManager(this.snowEngine.scene);
     this.cat = new SnowCatCompanion(this.snowEngine.scene, this.snowEngine.camera);
+    this.fishManager = new DriedFishManager(this.snowEngine.scene, this.snowEngine.camera);
     this.audio = new SnowAudio();
     this.ui = new SnowUI({
       onToolChange: (toolId) => this._handleToolChange(toolId),
@@ -125,6 +131,9 @@ class SnowfieldApp {
 
     this.ui.init(this.container);
     this.ui.setSoundEnabled(this.audio.isEnabled());
+    this.fishManager.onCooldownChange = (locked) => {
+      this.ui.setToolCooldown('driedFish', locked);
+    };
 
     // Active tool & pointer interaction state
     this.activeTool = TOOL_CONFIGS.finger;
@@ -616,6 +625,18 @@ class SnowfieldApp {
       } else if (tool.mode === 'sculpture') {
         // Sculpture follows cursor while held and drops cleanly on tap/release
         this.lastSnowPoint = { x: hit.x, z: hit.z };
+      } else if (tool.mode === 'treat') {
+        // Dried Fish parabolic toss (locked by cooldown until the cat finishes eating the active fish!)
+        if (this.fishManager.canThrow()) {
+          const thrown = this.fishManager.throwFish(hit.x, hit.z, (depthFactor) => {
+            this.audio.playSnowThump('catPaw', depthFactor);
+          });
+          if (thrown) {
+            this.audio.playFishThrow();
+            this.toolCursor.triggerTapAnimation();
+          }
+        }
+        this.lastSnowPoint = null;
       }
     };
 
@@ -918,11 +939,16 @@ class SnowfieldApp {
         this.snowEngine.setNight(eased);
         this.sculptures.setNight(eased);
         this.cat.setNight(eased);
+        this.fishManager.setNight(eased);
         this.toolCursor.setNight(eased);
       }
 
       this.sculptures.update(dt);
-      this.cat.update(dt);
+      this.fishManager.update(dt, this.sculptures.sculptures, this.cat.root.position);
+      this.cat.update(dt, this.fishManager, {
+        onBite: () => this.audio.playCatEatBite(),
+        onMealFinished: () => this.audio.playCatHappyMeow(),
+      });
       this.snowEngine.update(elapsed);
       this.toolCursor.update(dt);
       this.snowEngine.render();
@@ -955,6 +981,7 @@ class SnowfieldApp {
 
     this.ui.dispose();
     this.audio.dispose();
+    this.fishManager.dispose();
     this.cat.dispose();
     this.sculptures.dispose();
     this.toolCursor.dispose();

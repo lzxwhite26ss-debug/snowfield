@@ -375,6 +375,10 @@ export class SnowCatCompanion {
     // Smooth blended pose values (so every state transition is 100% buttery & never snaps!)
     this._hangBlend = 0;
     this._happyBlend = 0;
+    this._eatBlend = 0;
+    this._eatBiteTimer = 0;
+    this._eatAnimTime = 0;
+    this._postMealTimer = 0;
     this._legAngles = { fl: 0, fr: 0, bl: 0, br: 0 };
     this._legSplay = 0;
     this._headNod = 0;
@@ -1071,14 +1075,26 @@ export class SnowCatCompanion {
   }
 
   /**
-   * Main 60fps animation, skeletal walk cycle, scruff-drag physics & heart particle update.
+   * Main 60fps animation, skeletal walk cycle, dried-fish eating, scruff-drag physics & heart particle update.
    */
-  update(dt) {
+  update(dt, fishManager = null, eatCallbacks = null) {
     const safeDt = Math.min(dt, 0.05);
     this.idleTime += safeDt;
 
     // 1. Update AI & physics state machine
     let isWalking = false;
+
+    // Notice any thrown dried fish immediately whenever cat is free on the ground!
+    const fishTarget = fishManager ? fishManager.getFishTarget() : null;
+    if (
+      fishTarget &&
+      (this.state === 'idle' || this.state === 'walking' || this.state === 'petted')
+    ) {
+      this.state = 'chasingFish';
+      this.setExpression('normal');
+      this._targetHeadYaw = 0;
+      this._targetHeadTilt = 0;
+    }
 
     if (this.state === 'idle') {
       this.stateTimer -= safeDt;
@@ -1121,6 +1137,84 @@ export class SnowCatCompanion {
         this.root.position.z += Math.cos(this.yaw) * step;
         this.walkPhase += safeDt * 11.2 * speedFactor;
       }
+    } else if (this.state === 'chasingFish') {
+      if (!fishTarget) {
+        this.state = 'idle';
+        this.stateTimer = 1.2;
+      } else {
+        const dx = fishTarget.x - this.root.position.x;
+        const dz = fishTarget.z - this.root.position.z;
+        const dist = Math.hypot(dx, dz);
+        const desiredYaw = Math.atan2(dx, dz);
+        this.yaw = lerpAngle(this.yaw, desiredYaw, Math.min(1, safeDt * 8.5));
+
+        const eatReach = 0.56;
+        if (dist <= eatReach && (fishTarget.settled || fishTarget.bounces >= 1)) {
+          // Arrived right beside the dried fish — start blissful bite-by-bite feast!
+          this.state = 'eating';
+          this._eatAnimTime = 0;
+          this._eatBiteTimer = 0.24;
+          this.setExpression('happy');
+          this._spawnHeartBurst(2);
+        } else if (dist > eatReach * 0.92) {
+          isWalking = true;
+          const trotSpeed = 1.65;
+          const step = Math.min(dist - eatReach * 0.85, trotSpeed * safeDt);
+          this.root.position.x += Math.sin(this.yaw) * Math.max(0, step);
+          this.root.position.z += Math.cos(this.yaw) * Math.max(0, step);
+          this.walkPhase += safeDt * 15.5;
+        }
+      }
+    } else if (this.state === 'eating') {
+      if (!fishTarget || !fishManager) {
+        this.setExpression('normal');
+        this.state = 'idle';
+        this.stateTimer = 1.4;
+      } else {
+        this._eatAnimTime += safeDt;
+        this._eatBiteTimer -= safeDt;
+
+        // Keep oriented warmly toward the fish while chewing with beaming happy eyes
+        const dx = fishTarget.x - this.root.position.x;
+        const dz = fishTarget.z - this.root.position.z;
+        const desiredYaw = Math.atan2(dx, dz);
+        this.yaw = lerpAngle(this.yaw, desiredYaw, Math.min(1, safeDt * 7.0));
+
+        if (this._eatBiteTimer <= 0) {
+          const res = fishManager.takeBite();
+          if (eatCallbacks && typeof eatCallbacks.onBite === 'function') {
+            eatCallbacks.onBite(res.bitesTaken);
+          }
+
+          if (res.finished) {
+            // Finished the last bite — happy celebratory meow + joyful heart burst!
+            this.state = 'postMeal';
+            this._postMealTimer = 0;
+            this.stateTimer = 0.92;
+            this.setExpression('happy');
+            this._spawnHeartBurst(4);
+            if (eatCallbacks && typeof eatCallbacks.onMealFinished === 'function') {
+              eatCallbacks.onMealFinished();
+            }
+          } else {
+            // More bites remaining: keep spawning loving sakura-pink pixel hearts!
+            this._spawnHeartBurst(2);
+            this._eatBiteTimer = 0.62;
+          }
+        }
+      }
+    } else if (this.state === 'postMeal') {
+      this._postMealTimer += safeDt;
+      this.stateTimer -= safeDt;
+      // Turn warmly toward the viewer for the happy post-meal meow, then smoothly return to idle
+      this.yaw = lerpAngle(this.yaw, 0.14, Math.min(1, safeDt * 5.0));
+      if (this.stateTimer <= 0) {
+        this.setExpression('normal');
+        this.state = 'idle';
+        this.stateTimer = 1.6 + Math.random() * 1.8;
+        this._targetHeadYaw = 0;
+        this._targetHeadTilt = 0;
+      }
     } else if (this.state === 'petted') {
       this.stateTimer -= safeDt;
       // Turn slightly toward the viewer while enjoying pets!
@@ -1135,7 +1229,7 @@ export class SnowCatCompanion {
         this._targetHeadTilt = 0;
       }
     } else if (this.state === 'held') {
-      // Smoothly follow pointer at scruff height (y = 1.65) and compute drag inertia for pendulum sway
+      // Smoothly follow pointer at scruff height (y = 1.05) and compute drag inertia for pendulum sway
       const prevX = this.root.position.x;
       const prevZ = this.root.position.z;
       const followT = 1 - Math.exp(-safeDt * 18);
@@ -1207,12 +1301,15 @@ export class SnowCatCompanion {
       }
     }
 
-    // 2. Smooth pose blend weights (hang vs standing, happy bounce, landing cushion)
+    // 2. Smooth pose blend weights (hang vs standing, happy bounce, eating chomp)
     const hangTarget = this.state === 'held' ? 1.0 : this.state === 'falling' ? 0.55 : 0.0;
     this._hangBlend = THREE.MathUtils.lerp(this._hangBlend, hangTarget, 1 - Math.exp(-safeDt * 12));
 
-    const happyTarget = this.state === 'petted' ? 1.0 : 0.0;
+    const happyTarget = this.state === 'petted' || this.state === 'eating' || this.state === 'postMeal' ? 1.0 : 0.0;
     this._happyBlend = THREE.MathUtils.lerp(this._happyBlend, happyTarget, 1 - Math.exp(-safeDt * 10));
+
+    const eatTarget = this.state === 'eating' ? 1.0 : 0.0;
+    this._eatBlend = THREE.MathUtils.lerp(this._eatBlend, eatTarget, 1 - Math.exp(-safeDt * 10));
 
     // Apply yaw
     this.root.rotation.y = this.yaw;
@@ -1229,9 +1326,6 @@ export class SnowCatCompanion {
     const walkBL = -swing * 0.52 - liftB * 0.12;
 
     // Scruff-held pose:
-    // Torso hangs steeply down (-1.05 rad) from the scruff of the neck.
-    // Hind legs counter-rotate (+1.10 rad) so they dangle straight & naturally DOWN under gravity!
-    // Front paws relax slightly tucked inward & down (+0.72 rad).
     const gentleDangleSway = Math.sin(this.idleTime * 4.0) * 0.06;
     const hangFront = 0.72 + gentleDangleSway - this.swingPitch * 0.65;
     const hangBack = 1.12 - gentleDangleSway * 1.15 - this.swingPitch * 0.85;
@@ -1257,10 +1351,13 @@ export class SnowCatCompanion {
     this.legs.bl.scale.set(1.0, hindStretch, 1.0);
     this.legs.br.scale.set(1.0, hindStretch, 1.0);
 
-    // 4. Body Pivot: walk bob + breathing + steep vertical scruff hang + cushioned landing squash/rebound
+    // 4. Body Pivot: walk bob + breathing + happy post-meal hop + steep vertical scruff hang + landing cushion
     const walkBob = isWalking ? Math.abs(Math.sin(this.walkPhase)) * 0.055 : 0;
     const walkRoll = isWalking ? Math.sin(this.walkPhase) * 0.048 : 0;
-    const happyBounce = this._happyBlend * Math.abs(Math.sin(this.idleTime * 6.5)) * 0.05;
+    const happyBounce =
+      this.state === 'postMeal'
+        ? Math.sin(Math.min(this._postMealTimer / 0.36, 1.0) * Math.PI) * 0.22
+        : this._happyBlend * Math.abs(Math.sin(this.idleTime * 6.5)) * 0.045;
     const breathScale = 1 + Math.sin(this.idleTime * 2.6) * 0.015;
 
     let squashX = 1.0;
@@ -1269,48 +1366,60 @@ export class SnowCatCompanion {
 
     if (this.state === 'landing') {
       const k = clamp(this.landingTimer / 0.48, 0, 1);
-      // Soft plush damped spring cushion: squashes wide on contact then rebounds softly
       const damping = Math.exp(-k * 5.2);
       const impulse = -Math.sin(k * Math.PI * 2.15) * damping * 0.24;
       squashY = 1.0 + impulse;
       squashX = 1.0 - impulse * 0.65;
       squashZ = 1.0 - impulse * 0.55;
     } else if (this._hangBlend > 0.02) {
-      // Natural elongated gravity stretch along spine when picked up by the scruff!
       squashZ = 1.0 + 0.18 * this._hangBlend;
       squashX = 1.0 - 0.07 * this._hangBlend;
     }
 
     this.bodyPivot.position.y = 0.64 + walkBob + happyBounce;
+    const eatLeanPitch = this._eatBlend * 0.14;
     this.bodyPivot.rotation.x = THREE.MathUtils.lerp(
-      isWalking ? Math.sin(this.walkPhase * 2) * 0.02 : 0,
+      (isWalking ? Math.sin(this.walkPhase * 2) * 0.02 : 0) + eatLeanPitch,
       -1.05 + this.swingPitch,
       this._hangBlend
     );
     this.bodyPivot.rotation.z = THREE.MathUtils.lerp(walkRoll, this.swingRoll, this._hangBlend);
     this.bodyPivot.scale.set(squashX, squashY, squashZ);
 
-    // 5. Head Stabilization, Curious Look & Scruff Compensation
-    // Counter-pitch head by +0.94 when body hangs at -1.05 so the wide-eyed stunned face faces camera!
+    // 5. Head Stabilization, Eating Chomp Dip, Happy Meow Lift & Scruff Compensation
     this._headYaw = THREE.MathUtils.lerp(this._headYaw, this._targetHeadYaw * (1 - this._hangBlend), 1 - Math.exp(-safeDt * 7));
     this._headTilt = THREE.MathUtils.lerp(this._headTilt, this._targetHeadTilt * (1 - this._hangBlend), 1 - Math.exp(-safeDt * 7));
     const headPitchStand = isWalking ? Math.sin(this.walkPhase * 2) * 0.03 : Math.sin(this.idleTime * 2.6) * 0.02;
-    const headPitchHappy = this._happyBlend * (Math.sin(this.idleTime * 6.5) * 0.08 - 0.06);
+    const headPitchHappy =
+      this.state === 'postMeal'
+        ? -0.22 * Math.sin(Math.min(this._postMealTimer / 0.55, 1.0) * Math.PI)
+        : this._happyBlend * (1 - this._eatBlend) * (Math.sin(this.idleTime * 6.5) * 0.08 - 0.06);
+    const headPitchEat = this._eatBlend * (0.28 + Math.sin(this._eatAnimTime * 12.0) * 0.16);
     const headPitchHang = 0.94 - this.swingPitch * 0.55;
 
-    this.headPivot.rotation.x = THREE.MathUtils.lerp(headPitchStand + headPitchHappy, headPitchHang, this._hangBlend);
+    this.headPivot.rotation.x = THREE.MathUtils.lerp(
+      headPitchStand + headPitchHappy + headPitchEat,
+      headPitchHang,
+      this._hangBlend
+    );
     this.headPivot.rotation.y = this._headYaw;
-    this.headPivot.rotation.z = this._headTilt - this.swingRoll * 0.45 * this._hangBlend;
+    this.headPivot.rotation.z =
+      this._headTilt +
+      this._eatBlend * Math.sin(this._eatAnimTime * 6.0) * 0.10 -
+      this.swingRoll * 0.45 * this._hangBlend;
 
     // Santa hat pom-pom playful jiggle
     this.hatTipPivot.rotation.z =
       -1.18 +
       (isWalking ? Math.sin(this.walkPhase * 2) * 0.08 : Math.sin(this.idleTime * 2.4) * 0.03) +
+      this._eatBlend * Math.sin(this._eatAnimTime * 12.0) * 0.09 +
       this.swingRoll * 0.45;
 
-    // 6. Articulated Banded Tail (cheerful upright swish when walking/petted, drooped down when scruff-held)
-    const tailFreq = this._happyBlend > 0.2 ? 9.5 : isWalking ? 6.2 : 2.3;
-    const tailAmp = this._happyBlend > 0.2 ? 0.34 : isWalking ? 0.22 : 0.11;
+    // 6. Articulated Banded Tail (extra enthusiastic wag while chasing & eating dried fish!)
+    const tailFreq =
+      this._happyBlend > 0.2 || this.state === 'chasingFish' ? 10.5 : isWalking ? 6.2 : 2.3;
+    const tailAmp =
+      this._happyBlend > 0.2 || this.state === 'chasingFish' ? 0.36 : isWalking ? 0.22 : 0.11;
     const tailWag = Math.sin(this.idleTime * tailFreq) * tailAmp * (1 - this._hangBlend * 0.7);
     this.tailBase.rotation.x = THREE.MathUtils.lerp(-0.68, -1.95 - this.swingPitch * 0.5, this._hangBlend);
     this.tailBase.rotation.z = tailWag + this.swingRoll * 0.7 * this._hangBlend;
