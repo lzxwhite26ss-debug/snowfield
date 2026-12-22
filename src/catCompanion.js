@@ -114,16 +114,20 @@ function createHeadTabbyTexture() {
 }
 
 /**
- * Generates crisp pixel-art tabby saddle stripes for the cat's torso.
+ * Generates crisp pixel-art tabby saddle stripes mapped specifically for the
+ * horizontal CapsuleGeometry cat torso (u wraps belly -> flank -> spine -> flank -> belly;
+ * v runs lengthwise from chest to rump).
  */
 function createBodyTabbyTexture() {
   return makePixelTexture(64, 32, (ctx, w, h) => {
+    // Warm biscuit-cream fur base
     ctx.fillStyle = '#E5CCA8';
     ctx.fillRect(0, 0, w, h);
 
-    // Lighter plush cream underside
-    ctx.fillStyle = '#F0DFC7';
-    ctx.fillRect(0, 22, w, 10);
+    // Lighter soft cream underside along u ≈ 0 and u ≈ 1 (belly)
+    ctx.fillStyle = '#F2E3CD';
+    ctx.fillRect(0, 0, 11, h);
+    ctx.fillRect(53, 0, 11, h);
 
     let seed = 8831;
     const rand = () => {
@@ -137,24 +141,25 @@ function createBodyTabbyTexture() {
           ctx.fillStyle = '#DABF99';
           ctx.fillRect(x, y, 1, 1);
         } else if (r > 0.89) {
-          ctx.fillStyle = '#F2E3CD';
+          ctx.fillStyle = '#F3E5D0';
           ctx.fillRect(x, y, 1, 1);
         }
       }
     }
 
-    // Caramel-ginger tabby saddle bands arching down the back & flanks
-    const bands = [8, 19, 31, 43, 54];
-    for (const bx of bands) {
+    // Caramel-ginger tabby saddle stripes arching transversely over the spine (x=32) down both flanks
+    const stripeRows = [6, 13, 20];
+    for (const sy of stripeRows) {
       ctx.fillStyle = '#A5693A';
-      ctx.fillRect(bx, 1, 4, 18);
+      ctx.fillRect(14, sy, 36, 3);
       ctx.fillStyle = '#B77B4B';
-      ctx.fillRect(bx + 1, 16, 2, 4);
+      ctx.fillRect(11, sy + 1, 4, 2);
+      ctx.fillRect(49, sy + 1, 4, 2);
     }
 
-    // Spine dorsal tabby stripe
+    // Subtle dorsal tabby spine line along top center of the back (x ≈ 30..34)
     ctx.fillStyle = '#975E31';
-    ctx.fillRect(0, 0, w, 4);
+    ctx.fillRect(30, 3, 4, 24);
   });
 }
 
@@ -433,12 +438,30 @@ export class SnowCatCompanion {
     this.bodyContent.position.set(0, -0.64, -0.16);
     this.bodyPivot.add(this.bodyContent);
 
-    // === 1. Plump Low-Poly Torso (stretched plush ovoid with tabby saddle stripes) ===
-    const torsoGeo = this._trackGeo(new THREE.SphereGeometry(0.43, 10, 8));
+    // === 1. Sleek Feline Capsule Torso (straight cylinder middle + rounded chest & rump hemispheres) ===
+    const torsoGeo = this._trackGeo(new THREE.CapsuleGeometry(0.285, 0.54, 4, 10));
+    torsoGeo.rotateX(Math.PI * 0.5); // Axis runs lengthwise from rump (-Z) to chest (+Z)
+    // Gentle real-cat tummy tuck in the middle underside so the silhouette reads lithe & natural
+    const tPos = torsoGeo.attributes.position;
+    for (let i = 0; i < tPos.count; i++) {
+      const x = tPos.getX(i);
+      const y = tPos.getY(i);
+      const z = tPos.getZ(i);
+      if (y < -0.04 && Math.abs(z) < 0.30) {
+        const waistFactor = Math.cos((z / 0.30) * Math.PI * 0.5);
+        tPos.setY(i, y + waistFactor * 0.032);
+      }
+      // Very subtle slimming at the waist for realistic feline proportions
+      if (Math.abs(z) < 0.28) {
+        const slim = 1.0 - Math.cos((z / 0.28) * Math.PI * 0.5) * 0.045;
+        tPos.setX(i, x * slim);
+      }
+    }
+    torsoGeo.computeVertexNormals();
+
     const torso = new THREE.Mesh(torsoGeo, bodyMat);
-    torso.scale.set(0.94, 0.84, 1.38);
-    torso.position.set(0, 0.56, -0.05);
-    torso.rotation.y = Math.PI * 0.5; // Align saddle stripes transversely across back
+    torso.scale.set(1.04, 0.96, 1.0);
+    torso.position.set(0, 0.57, -0.06);
     this.bodyContent.add(torso);
 
     // === 2. Four Articulated Tabby Legs with Embedded Plush Hip/Shoulder Sockets ===
@@ -446,23 +469,23 @@ export class SnowCatCompanion {
       const pivot = new THREE.Group();
       pivot.position.set(x, y, z);
 
-      // Rounded plush hip/shoulder ball joint embedded into torso so legs NEVER detach or show cylinder-top seams
-      const jointGeo = this._trackGeo(new THREE.SphereGeometry(isBack ? 0.175 : 0.162, 8, 6));
+      // Rounded plush hip/shoulder ball joint embedded seamlessly into the capsule torso
+      const jointGeo = this._trackGeo(new THREE.SphereGeometry(isBack ? 0.158 : 0.145, 8, 6));
       const joint = new THREE.Mesh(jointGeo, creamMat);
-      joint.scale.set(1.0, 1.08, isBack ? 1.18 : 1.06);
+      joint.scale.set(1.0, 1.06, isBack ? 1.14 : 1.04);
       joint.position.set(0, 0.02, 0);
       pivot.add(joint);
 
-      const legLen = isBack ? 0.48 : 0.47;
-      const limbGeo = this._trackGeo(new THREE.CylinderGeometry(0.140, 0.124, legLen, 7, 1));
+      const legLen = isBack ? 0.47 : 0.46;
+      const limbGeo = this._trackGeo(new THREE.CylinderGeometry(0.128, 0.114, legLen, 7, 1));
       const limb = new THREE.Mesh(limbGeo, legMat);
       limb.position.set(0, -legLen * 0.46, 0);
       pivot.add(limb);
 
       // Soft rounded plush paw foot at bottom of leg
-      const pawGeo = this._trackGeo(new THREE.SphereGeometry(0.138, 7, 6));
+      const pawGeo = this._trackGeo(new THREE.SphereGeometry(0.128, 7, 6));
       const paw = new THREE.Mesh(pawGeo, creamMat);
-      paw.scale.set(1.02, 0.72, 1.16);
+      paw.scale.set(1.02, 0.72, 1.18);
       paw.position.set(0, -legLen + 0.05, 0.035);
       pivot.add(paw);
 
@@ -470,32 +493,32 @@ export class SnowCatCompanion {
       return pivot;
     };
 
-    // Pivots tucked snugly inside the torso silhouette for seamless 360-degree walking & hanging joints
+    // Pivots aligned cleanly to the front chest and rear rump ends of the cylindrical torso
     this.legs = {
-      fl: makeLeg(0.185, 0.47, 0.23, false),
-      fr: makeLeg(-0.185, 0.47, 0.23, false),
-      bl: makeLeg(0.185, 0.48, -0.30, true),
-      br: makeLeg(-0.185, 0.48, -0.30, true),
+      fl: makeLeg(0.165, 0.47, 0.21, false),
+      fr: makeLeg(-0.165, 0.47, 0.21, false),
+      bl: makeLeg(0.170, 0.48, -0.31, true),
+      br: makeLeg(-0.170, 0.48, -0.31, true),
     };
 
-    // === 3. Articulated 3-Segment Banded Tabby Tail (deeply rooted into rump with rounded segment joints) ===
+    // === 3. Articulated 3-Segment Banded Tabby Tail (deeply rooted into rear hemisphere) ===
     this.tailBase = new THREE.Group();
-    this.tailBase.position.set(0, 0.61, -0.45); // Rooted well inside the rump ellipsoid — zero floating gap!
+    this.tailBase.position.set(0, 0.65, -0.46); // Embedded inside rear rump hemisphere — zero gap!
     this.tailBase.rotation.x = -0.68;
     this.bodyContent.add(this.tailBase);
 
     // Rounded tail-root socket seamlessly bridging rump & first tail segment
-    const tRootGeo = this._trackGeo(new THREE.SphereGeometry(0.125, 7, 6));
+    const tRootGeo = this._trackGeo(new THREE.SphereGeometry(0.115, 7, 6));
     const tRoot = new THREE.Mesh(tRootGeo, creamMat);
     tRoot.position.set(0, 0.0, 0);
     this.tailBase.add(tRoot);
 
-    const tSeg1Geo = this._trackGeo(new THREE.CylinderGeometry(0.090, 0.114, 0.28, 7));
+    const tSeg1Geo = this._trackGeo(new THREE.CylinderGeometry(0.088, 0.108, 0.28, 7));
     const tSeg1 = new THREE.Mesh(tSeg1Geo, creamMat);
     tSeg1.position.set(0, 0.13, 0);
     this.tailBase.add(tSeg1);
 
-    const tBand1Geo = this._trackGeo(new THREE.CylinderGeometry(0.095, 0.102, 0.11, 7));
+    const tBand1Geo = this._trackGeo(new THREE.CylinderGeometry(0.092, 0.098, 0.11, 7));
     const tBand1 = new THREE.Mesh(tBand1Geo, caramelMat);
     tBand1.position.set(0, 0.19, 0);
     this.tailBase.add(tBand1);
@@ -506,16 +529,16 @@ export class SnowCatCompanion {
     this.tailBase.add(this.tailMid);
 
     // Smooth ball joint between tail segment 1 & 2
-    const tJoint1Geo = this._trackGeo(new THREE.SphereGeometry(0.093, 7, 6));
+    const tJoint1Geo = this._trackGeo(new THREE.SphereGeometry(0.090, 7, 6));
     const tJoint1 = new THREE.Mesh(tJoint1Geo, caramelMat);
     this.tailMid.add(tJoint1);
 
-    const tSeg2Geo = this._trackGeo(new THREE.CylinderGeometry(0.082, 0.092, 0.24, 7));
+    const tSeg2Geo = this._trackGeo(new THREE.CylinderGeometry(0.080, 0.089, 0.24, 7));
     const tSeg2 = new THREE.Mesh(tSeg2Geo, creamMat);
     tSeg2.position.set(0, 0.11, 0);
     this.tailMid.add(tSeg2);
 
-    const tBand2Geo = this._trackGeo(new THREE.CylinderGeometry(0.086, 0.089, 0.11, 7));
+    const tBand2Geo = this._trackGeo(new THREE.CylinderGeometry(0.084, 0.087, 0.11, 7));
     const tBand2 = new THREE.Mesh(tBand2Geo, caramelMat);
     tBand2.position.set(0, 0.14, 0);
     this.tailMid.add(tBand2);
@@ -526,21 +549,21 @@ export class SnowCatCompanion {
     this.tailMid.add(this.tailTip);
 
     // Smooth ball joint between tail segment 2 & tip
-    const tJoint2Geo = this._trackGeo(new THREE.SphereGeometry(0.085, 7, 6));
+    const tJoint2Geo = this._trackGeo(new THREE.SphereGeometry(0.082, 7, 6));
     const tJoint2 = new THREE.Mesh(tJoint2Geo, creamMat);
     this.tailTip.add(tJoint2);
 
-    const tTipGeo = this._trackGeo(new THREE.SphereGeometry(0.092, 7, 6));
+    const tTipGeo = this._trackGeo(new THREE.SphereGeometry(0.090, 7, 6));
     const tTip = new THREE.Mesh(tTipGeo, caramelMat);
     tTip.scale.set(0.95, 1.45, 0.95);
     tTip.position.set(0, 0.09, 0);
     this.tailTip.add(tTip);
 
     // === 4. Festive Red-Green Tartan Plaid Christmas Scarf (Collar + 2 Swaying Fringe Tails) ===
-    const collarGeo = this._trackGeo(new THREE.TorusGeometry(0.32, 0.095, 6, 12));
+    const collarGeo = this._trackGeo(new THREE.TorusGeometry(0.28, 0.088, 6, 12));
     collarGeo.rotateX(Math.PI * 0.5);
     const collar = new THREE.Mesh(collarGeo, scarfMat);
-    collar.position.set(0, 0.65, 0.34);
+    collar.position.set(0, 0.64, 0.33);
     collar.rotation.x = 0.36;
     collar.scale.set(1.06, 1.0, 0.96);
     this.bodyContent.add(collar);
