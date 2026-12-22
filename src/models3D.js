@@ -20,6 +20,7 @@ const CURSOR_OVERLAY_FRAGMENT_SHADER = /* glsl */ `
   uniform float uShadowAlpha;
   uniform float uBlurRadius;
   uniform float uOpacity;
+  uniform vec3 uShadowColor;
 
   float sampleAlpha(vec2 uv) {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
@@ -52,7 +53,7 @@ const CURSOR_OVERLAY_FRAGMENT_SHADER = /* glsl */ `
     shadowSum += sampleAlpha(sUv + vec2(0.0,  r2)) * 0.04;
     shadowSum += sampleAlpha(sUv + vec2(0.0, -r2)) * 0.04;
 
-    vec3 shadowColor = vec3(0.46, 0.54, 0.66);
+    vec3 shadowColor = uShadowColor;
     float sAlpha = clamp(shadowSum, 0.0, 1.0) * uShadowAlpha;
 
     // Linear FBO -> sRGB display encoding
@@ -972,6 +973,7 @@ export class ToolCursorRenderer {
         uShadowAlpha: { value: 0.30 },
         uBlurRadius: { value: 0.032 },
         uOpacity: { value: 0.0 },
+        uShadowColor: { value: new THREE.Vector3(0.46, 0.54, 0.66) },
       },
       transparent: true,
       depthTest: false,
@@ -997,6 +999,16 @@ export class ToolCursorRenderer {
     this._lastPoseKey = '';
 
     this._updateQuadTransform();
+  }
+
+  setNight(value) {
+    const v = THREE.MathUtils.clamp(value, 0, 1);
+    this.overlayMaterial.uniforms.uShadowColor.value.set(
+      THREE.MathUtils.lerp(0.46, 0.14, v),
+      THREE.MathUtils.lerp(0.54, 0.16, v),
+      THREE.MathUtils.lerp(0.66, 0.32, v)
+    );
+    this.overlayMaterial.uniforms.uShadowAlpha.value = THREE.MathUtils.lerp(0.30, 0.42, v);
   }
 
   setTool(toolId) {
@@ -1183,6 +1195,8 @@ const PACKED_SNOW_VERTEX_SHADER = /* glsl */ `
 const PACKED_SNOW_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
 
+  uniform float uNight;
+
   varying vec3 vWorldPos;
   varying vec3 vWorldNormal;
   varying vec3 vLocalPos;
@@ -1239,6 +1253,12 @@ const PACKED_SNOW_FRAGMENT_SHADER = /* glsl */ `
     float seam = 1.0 - smoothstep(0.0, 0.032, abs(vLocalPos.z));
     col += seam * (g1 * 0.035 + 0.014);
 
+    // Night grade matching snowfield moonlit blue-purple tone
+    float lum = dot(col, vec3(0.3, 0.5, 0.2));
+    vec3 nightCol = mix(vec3(0.10, 0.12, 0.30), vec3(0.54, 0.58, 0.86), smoothstep(0.45, 1.02, lum));
+    nightCol += (col - vec3(lum)) * 0.25 + max(lum - 0.95, 0.0) * 3.0;
+    col = mix(col, nightCol, uNight);
+
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -1247,6 +1267,9 @@ function createPackedSnowMaterial() {
   return new THREE.ShaderMaterial({
     vertexShader: PACKED_SNOW_VERTEX_SHADER,
     fragmentShader: PACKED_SNOW_FRAGMENT_SHADER,
+    uniforms: {
+      uNight: { value: 0 },
+    },
   });
 }
 
@@ -1620,7 +1643,13 @@ export class SnowSculptureManager {
   constructor(scene) {
     this.scene = scene;
     this.sculptures = [];
+    this.stashed = [];
     this.activeClips = [];
+    this.shadowMats = new Set();
+
+    this.nightAmount = 0;
+    this._dayShadowColor = new THREE.Color(0x8ea3be);
+    this._nightShadowColor = new THREE.Color(0x28305c);
 
     this.packedSnowMat = createPackedSnowMaterial();
 
@@ -1658,6 +1687,16 @@ export class SnowSculptureManager {
     this.puffGeo = new THREE.BoxGeometry(0.075, 0.075, 0.075);
   }
 
+  setNight(value) {
+    const v = THREE.MathUtils.clamp(value, 0, 1);
+    this.nightAmount = v;
+    this.packedSnowMat.uniforms.uNight.value = v;
+    this.shadowMat.color.copy(this._dayShadowColor).lerp(this._nightShadowColor, v);
+    for (const mat of this.shadowMats) {
+      mat.color.copy(this.shadowMat.color);
+    }
+  }
+
   /**
    * Starts an anatomy-matched hinged snow-clip clamping animation at world (x, z)
    * that squeezes snow into a plump 3D Snow Pigeon or Snow Dino and opens to reveal it!
@@ -1682,12 +1721,15 @@ export class SnowSculptureManager {
 
     // 2. Soft ground contact shadow (fades in smoothly as sculpture is formed)
     const shadowMat = this.shadowMat.clone();
+    shadowMat.color.copy(this.shadowMat.color);
     shadowMat.opacity = 0.0;
+    this.shadowMats.add(shadowMat);
     const shadow = new THREE.Mesh(this.shadowGeo, shadowMat);
     shadow.scale.set(type === 'snowDino' ? 1.38 : 1.15, 1.0, 0.85);
     shadow.position.set(0.14, 0.012, 0.14);
     shadow.renderOrder = 2;
     group.add(shadow);
+    group.userData.shadowMat = shadowMat;
 
     // 3. Anatomy-matched hinged scissor Snow Clip (雪夹子) wrapping the exact Pigeon/Dino shape
     const shells = type === 'snowDino' ? this.cachedClipShells.snowDino : this.cachedClipShells.snowPigeon;
@@ -1839,6 +1881,22 @@ export class SnowSculptureManager {
     }
   }
 
+  finishAllAnimations() {
+    for (const a of this.activeClips) {
+      if (!a.impacted) {
+        a.impacted = true;
+        if (typeof a.onClampImpact === 'function') {
+          a.onClampImpact();
+        }
+      }
+      a.creature.visible = true;
+      a.creature.scale.setScalar(a.baseScale);
+      a.shadowMat.opacity = 0.26;
+      this._disposeClipRig(a);
+    }
+    this.activeClips.length = 0;
+  }
+
   _disposeClipRig(anim) {
     const sharedGeos = new Set([
       this.cachedClipShells.snowPigeon.front,
@@ -1859,6 +1917,54 @@ export class SnowSculptureManager {
     anim.puffMat.dispose();
   }
 
+  _disposeGroup(group) {
+    group.traverse((obj) => {
+      if (obj.isMesh && obj.geometry && obj.geometry !== this.shadowGeo && obj.geometry !== this.puffGeo) {
+        obj.geometry.dispose();
+      }
+    });
+    if (group.userData && group.userData.shadowMat) {
+      this.shadowMats.delete(group.userData.shadowMat);
+      group.userData.shadowMat.dispose();
+    }
+  }
+
+  stashAll() {
+    this.finishAllAnimations();
+    this.discardStash();
+    for (const group of this.sculptures) {
+      this.scene.remove(group);
+      this.stashed.push(group);
+    }
+    this.sculptures.length = 0;
+  }
+
+  restoreStash() {
+    this.finishAllAnimations();
+    for (const group of this.sculptures) {
+      this.scene.remove(group);
+      this._disposeGroup(group);
+    }
+    this.sculptures.length = 0;
+
+    for (const group of this.stashed) {
+      this.scene.add(group);
+      this.sculptures.push(group);
+    }
+    this.stashed.length = 0;
+  }
+
+  discardStash() {
+    for (const group of this.stashed) {
+      this._disposeGroup(group);
+    }
+    this.stashed.length = 0;
+  }
+
+  hasStash() {
+    return this.stashed.length > 0;
+  }
+
   clear() {
     for (const anim of this.activeClips) {
       this._disposeClipRig(anim);
@@ -1866,14 +1972,11 @@ export class SnowSculptureManager {
     this.activeClips.length = 0;
 
     for (const group of this.sculptures) {
-      group.traverse((obj) => {
-        if (obj.isMesh && obj.geometry && obj.geometry !== this.shadowGeo && obj.geometry !== this.puffGeo) {
-          obj.geometry.dispose();
-        }
-      });
       this.scene.remove(group);
+      this._disposeGroup(group);
     }
     this.sculptures.length = 0;
+    this.discardStash();
   }
 
   dispose() {

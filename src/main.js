@@ -113,14 +113,16 @@ class SnowfieldApp {
     this.audio = new SnowAudio();
     this.ui = new SnowUI({
       onToolChange: (toolId) => this._handleToolChange(toolId),
-      onReset: () => {
-        this.snowEngine.clearSnow();
-        this.sculptures.clear();
-      },
+      onPhoto: () => this._handlePhoto(),
+      onRecordToggle: () => this._handleRecordToggle(),
+      onSoundToggle: () => this._handleSoundToggle(),
+      onDayNightToggle: () => this._handleDayNightToggle(),
+      onReset: () => this._handleReset(),
+      onUndo: () => this._handleUndo(),
     });
 
-    this.audio.init();
     this.ui.init(this.container);
+    this.ui.setSoundEnabled(this.audio.isEnabled());
 
     // Active tool & pointer interaction state
     this.activeTool = TOOL_CONFIGS.finger;
@@ -134,6 +136,19 @@ class SnowfieldApp {
     this.pawStartSnow = null;
     this.pawIsDragging = false;
     this.longPressTimer = null;
+
+    // Phase 3 utility state: Day/Night smooth transition, Reset/Undo, Video Recording
+    this.isNight = false;
+    this.nightTarget = 0;
+    this.nightProgress = 0;
+    this.canUndoReset = false;
+
+    this.isRecording = false;
+    this.mediaRecorder = null;
+    this.recordChunks = [];
+    this.recordStream = null;
+    this.recordAudioTap = null;
+    this.recordMimeType = '';
 
     this.clock = new THREE.Clock();
     this.rafId = null;
@@ -158,6 +173,256 @@ class SnowfieldApp {
     this.audio.playToolSelect(toolId);
   }
 
+  _discardUndo() {
+    if (!this.canUndoReset) return;
+    this.canUndoReset = false;
+    this.snowEngine.clearSnapshot();
+    this.sculptures.discardStash();
+    this.ui.showUndo(false);
+  }
+
+  _handlePhoto() {
+    this.audio.unlock();
+    this.audio.playShutter();
+
+    // Render pure snowfield without 3D tool cursor or HTML toolbar
+    this.snowEngine.flushStamps();
+    this.snowEngine.render();
+
+    const src = this.renderer.domElement;
+    const sw = src.width;
+    const sh = src.height;
+    if (sw <= 0 || sh <= 0) return;
+
+    // Centered photographic crop (4:3 landscape or 3:4 portrait)
+    const targetAspect = sw >= sh ? 4 / 3 : 3 / 4;
+    let cropW = sw;
+    let cropH = sh;
+    if (sw / sh > targetAspect) {
+      cropW = Math.round(sh * targetAspect);
+    } else {
+      cropH = Math.round(sw / targetAspect);
+    }
+    const sx = Math.floor((sw - cropW) * 0.5);
+    const sy = Math.floor((sh - cropH) * 0.5);
+
+    const maxEdge = 1600;
+    const scale = Math.min(1, maxEdge / Math.max(cropW, cropH));
+    const outW = Math.max(1, Math.round(cropW * scale));
+    const outH = Math.max(1, Math.round(cropH * scale));
+
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outW;
+    outCanvas.height = outH;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(src, sx, sy, cropW, cropH, 0, 0, outW, outH);
+
+    outCanvas.toBlob((blob) => {
+      if (blob) {
+        this.ui.openPhotoDialog(blob);
+      } else {
+        this.ui.openMessageDialog('SNAPSHOT', 'Could not capture snowfield image.');
+      }
+    }, 'image/png');
+  }
+
+  _pickRecordingMimeType() {
+    if (typeof window.MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+      return '';
+    }
+    const candidates = [
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+      'video/mp4',
+    ];
+    for (const mime of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(mime)) return mime;
+      } catch {
+        // Ignore unsupported check
+      }
+    }
+    return '';
+  }
+
+  _handleRecordToggle() {
+    this.audio.unlock();
+    if (this.isRecording) {
+      this._stopRecording();
+    } else {
+      this._startRecording();
+    }
+  }
+
+  _startRecording() {
+    const canvas = this.renderer.domElement;
+    if (typeof canvas.captureStream !== 'function' || typeof window.MediaRecorder === 'undefined') {
+      this.ui.openMessageDialog('RECORDING', 'Video recording is not supported in this browser.');
+      return;
+    }
+
+    const canvasStream = canvas.captureStream(30);
+    const audioTap = this.audio.createRecordingTrack();
+    const combinedTracks = [...canvasStream.getVideoTracks()];
+    if (audioTap && audioTap.track) {
+      combinedTracks.push(audioTap.track);
+    }
+
+    let stream = new MediaStream(combinedTracks);
+    let mimeType = this._pickRecordingMimeType();
+    let recorder = null;
+
+    const tryCreate = (targetStream, targetMime) => {
+      const opts = targetMime ? { mimeType: targetMime, videoBitsPerSecond: 4500000 } : { videoBitsPerSecond: 4500000 };
+      return new MediaRecorder(targetStream, opts);
+    };
+
+    try {
+      recorder = tryCreate(stream, mimeType);
+    } catch {
+      // Fall back to video-only stream without custom mimeType if audio/codec combo rejected
+      if (audioTap) audioTap.release();
+      stream = canvasStream;
+      mimeType = '';
+      try {
+        recorder = tryCreate(stream, '');
+      } catch {
+        canvasStream.getTracks().forEach((t) => t.stop());
+        this.ui.openMessageDialog('RECORDING', 'Could not start video recorder.');
+        return;
+      }
+    }
+
+    this.recordChunks = [];
+    this.recordStream = canvasStream;
+    this.recordAudioTap = stream === canvasStream ? null : audioTap;
+    this.recordMimeType = recorder.mimeType || mimeType || 'video/webm';
+    this.mediaRecorder = recorder;
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        this.recordChunks.push(ev.data);
+      }
+    };
+
+    recorder.onstop = () => {
+      const chunks = this.recordChunks;
+      const outMime = this.recordMimeType || 'video/webm';
+      this._cleanupRecordingStream();
+      this.isRecording = false;
+      this.mediaRecorder = null;
+      this.ui.setRecording(false);
+
+      const blob = new Blob(chunks, { type: outMime });
+      if (blob.size > 0) {
+        this.ui.openVideoDialog(blob, outMime);
+      } else {
+        this.ui.openMessageDialog('RECORDING', 'Recording was too short to save.');
+      }
+    };
+
+    recorder.onerror = () => {
+      this._cleanupRecordingStream();
+      this.isRecording = false;
+      this.mediaRecorder = null;
+      this.ui.setRecording(false);
+    };
+
+    try {
+      recorder.start(250);
+      this.isRecording = true;
+      this.ui.setRecording(true);
+      this.audio.playToolSelect('record');
+    } catch {
+      this._cleanupRecordingStream();
+      this.mediaRecorder = null;
+      this.ui.openMessageDialog('RECORDING', 'Could not start video recorder.');
+    }
+  }
+
+  _stopRecording() {
+    if (!this.mediaRecorder) {
+      this.isRecording = false;
+      this.ui.setRecording(false);
+      return;
+    }
+    this.audio.playToolSelect('recordStop');
+    if (this.mediaRecorder.state !== 'inactive') {
+      try {
+        this.mediaRecorder.stop();
+      } catch {
+        this._cleanupRecordingStream();
+        this.isRecording = false;
+        this.mediaRecorder = null;
+        this.ui.setRecording(false);
+      }
+    }
+  }
+
+  _cleanupRecordingStream() {
+    if (this.recordAudioTap) {
+      this.recordAudioTap.release();
+      this.recordAudioTap = null;
+    }
+    if (this.recordStream) {
+      this.recordStream.getTracks().forEach((t) => t.stop());
+      this.recordStream = null;
+    }
+    this.recordChunks = [];
+  }
+
+  _handleSoundToggle() {
+    this.audio.unlock();
+    const nextEnabled = !this.audio.isEnabled();
+    this.audio.setEnabled(nextEnabled);
+    this.ui.setSoundEnabled(nextEnabled);
+    if (nextEnabled) {
+      this.audio.playToolSelect('sound');
+    }
+  }
+
+  _handleDayNightToggle() {
+    this.audio.unlock();
+    this.isNight = !this.isNight;
+    this.nightTarget = this.isNight ? 1 : 0;
+    this.ui.setNight(this.isNight);
+    this.audio.playToolSelect('daynight');
+  }
+
+  _handleReset() {
+    this.audio.unlock();
+    // If already freshly cleared and Undo is waiting, preserve the original snapshot
+    if (this.canUndoReset) {
+      this.audio.playResetSnow();
+      return;
+    }
+
+    // Complete any mid-air snow-clip animations before snapshotting so nothing is lost
+    this.sculptures.finishAllAnimations();
+    this.snowEngine.snapshotHeightmap();
+    this.sculptures.stashAll();
+    this.snowEngine.clearSnow();
+
+    this.canUndoReset = true;
+    this.ui.showUndo(true);
+    this.audio.playResetSnow();
+  }
+
+  _handleUndo() {
+    this.audio.unlock();
+    if (!this.canUndoReset) return;
+
+    this.snowEngine.restoreHeightmap();
+    this.sculptures.restoreStash();
+    this.canUndoReset = false;
+    this.ui.showUndo(false);
+    this.audio.playToolSelect('undo');
+  }
+
   _bindEvents() {
     const canvas = this.renderer.domElement;
 
@@ -172,12 +437,20 @@ class SnowfieldApp {
       this.toolCursor.resize(this.width, this.height);
     };
 
+    this._onFirstGesture = () => {
+      this.audio.unlock();
+      window.removeEventListener('pointerdown', this._onFirstGesture, true);
+      window.removeEventListener('keydown', this._onFirstGesture, true);
+    };
+
     this._onPointerDown = (e) => {
+      if (this.ui.isDialogOpen()) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (this.activePointerId !== null && this.activePointerId !== e.pointerId) return;
 
       e.preventDefault();
       this._clearLongPressTimer();
+      this.audio.unlock();
 
       this.activePointerId = e.pointerId;
       this.isDrawing = true;
@@ -213,6 +486,7 @@ class SnowfieldApp {
       }
 
       if (tool.mode === 'stroke') {
+        this._discardUndo();
         this.snowEngine.queueStamp(
           hit.x,
           hit.z,
@@ -224,6 +498,7 @@ class SnowfieldApp {
         this.lastSnowPoint = { x: hit.x, z: hit.z };
         this.audio.onStrokeStart(tool.id, hit);
       } else if (tool.mode === 'paw') {
+        this._discardUndo();
         // Instant paw impression on press (toes always pointing UP, no fade-in/glow)
         this.snowEngine.queueStamp(
           hit.x,
@@ -259,6 +534,7 @@ class SnowfieldApp {
           }
         }, PAW_LONG_PRESS_MS);
       } else if (tool.mode === 'stamp') {
+        this._discardUndo();
         // Bas-relief pigeon stamp: instant crisp concave impression on tap
         this.snowEngine.queueStamp(
           hit.x,
@@ -309,6 +585,7 @@ class SnowfieldApp {
 
         if (tool.mode === 'stroke') {
           if (hit && hit.inSnow) {
+            this._discardUndo();
             if (this.lastSnowPoint) {
               totalDist += Math.hypot(hit.x - this.lastSnowPoint.x, hit.z - this.lastSnowPoint.z);
               this.snowEngine.queueStrokeSegment(
@@ -347,6 +624,7 @@ class SnowfieldApp {
               this.pawIsDragging = true;
               // Initial paw toe tips sit at start; transition into continuous wide flat groove
               if (this.pawStartSnow && hit && hit.inSnow) {
+                this._discardUndo();
                 this.snowEngine.queueStrokeSegment(
                   this.pawStartSnow.x,
                   this.pawStartSnow.z,
@@ -363,6 +641,7 @@ class SnowfieldApp {
             }
           } else if (this.pawIsDragging) {
             if (hit && hit.inSnow) {
+              this._discardUndo();
               if (this.lastSnowPoint) {
                 totalDist += Math.hypot(hit.x - this.lastSnowPoint.x, hit.z - this.lastSnowPoint.z);
                 this.snowEngine.queueStrokeSegment(
@@ -429,6 +708,7 @@ class SnowfieldApp {
       if (this.isDrawing && tool.mode === 'sculpture') {
         const hit = this.snowEngine.screenToSnow(e.clientX, e.clientY, this.width, this.height);
         if (hit && hit.inSnow) {
+          this._discardUndo();
           const hitX = hit.x;
           const hitZ = hit.z;
           const imprintRadius = tool.baseImprintRadius;
@@ -480,6 +760,8 @@ class SnowfieldApp {
       e.preventDefault();
     };
 
+    window.addEventListener('pointerdown', this._onFirstGesture, true);
+    window.addEventListener('keydown', this._onFirstGesture, true);
     window.addEventListener('resize', this._onResize);
     canvas.addEventListener('pointerdown', this._onPointerDown, { passive: false });
     canvas.addEventListener('pointermove', this._onPointerMove, { passive: false });
@@ -498,6 +780,20 @@ class SnowfieldApp {
       lastTime = now;
       const elapsed = this.clock.getElapsedTime();
 
+      // Near-instant soft fade between day & night (~0.28s)
+      if (Math.abs(this.nightProgress - this.nightTarget) > 0.0005) {
+        const step = dt / 0.28;
+        if (this.nightTarget > this.nightProgress) {
+          this.nightProgress = Math.min(1, this.nightProgress + step);
+        } else {
+          this.nightProgress = Math.max(0, this.nightProgress - step);
+        }
+        const eased = this.nightProgress * this.nightProgress * (3 - 2 * this.nightProgress);
+        this.snowEngine.setNight(eased);
+        this.sculptures.setNight(eased);
+        this.toolCursor.setNight(eased);
+      }
+
       this.sculptures.update(dt);
       this.snowEngine.update(elapsed);
       this.toolCursor.update(dt);
@@ -509,10 +805,16 @@ class SnowfieldApp {
 
   dispose() {
     this._clearLongPressTimer();
+    if (this.isRecording) {
+      this._stopRecording();
+    }
+    this._cleanupRecordingStream();
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
     }
     const canvas = this.renderer.domElement;
+    window.removeEventListener('pointerdown', this._onFirstGesture, true);
+    window.removeEventListener('keydown', this._onFirstGesture, true);
     window.removeEventListener('resize', this._onResize);
     canvas.removeEventListener('pointerdown', this._onPointerDown);
     canvas.removeEventListener('pointermove', this._onPointerMove);

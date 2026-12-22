@@ -61,6 +61,9 @@ const SKY_VERTEX_SHADER = /* glsl */ `
 const SKY_FRAGMENT_SHADER = /* glsl */ `
   varying vec2 vUv;
   uniform vec2 uResolution;
+  uniform float uNight;
+  uniform float uTime;
+  uniform float uPixelRatio;
 
   float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -85,9 +88,35 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float veilMask = smoothstep(0.80, 0.96, vUv.y) * (1.0 - smoothstep(0.95, 1.0, vUv.y));
     col += vec3(0.014, 0.016, 0.020) * veil * veilMask;
 
+    // ---- Night: deep navy starry sky ----
+    vec3 nHorizon = vec3(0.235, 0.267, 0.455);
+    vec3 nMid     = vec3(0.110, 0.137, 0.290);
+    vec3 nZenith  = vec3(0.047, 0.067, 0.165);
+    vec3 nightCol = mix(nHorizon, nMid, skyT);
+    nightCol = mix(nightCol, nZenith, upperMist * 0.9);
+
+    // Crisp pixel stars (2x2 css-pixel blocks) with gentle twinkle
+    vec2 starCell = floor(gl_FragCoord.xy / (2.0 * uPixelRatio));
+    float starMask = smoothstep(0.86, 0.93, vUv.y);
+    float h = hash12(starCell);
+    float twinkle = 0.65 + 0.35 * sin(uTime * (1.2 + hash12(starCell + 7.31) * 2.4) + h * 40.0);
+    float star = step(0.9965, h) * twinkle;
+    // Rare bigger cross-shaped stars
+    vec2 bigCell = floor(gl_FragCoord.xy / (6.0 * uPixelRatio));
+    float hb = hash12(bigCell + 19.7);
+    if (hb > 0.9935) {
+      vec2 local = floor(mod(gl_FragCoord.xy / (2.0 * uPixelRatio), 3.0));
+      float crossMask = (local.x == 1.0 || local.y == 1.0) ? 1.0 : 0.0;
+      float core = (local.x == 1.0 && local.y == 1.0) ? 1.0 : 0.55;
+      star = max(star, crossMask * core * (0.7 + 0.3 * sin(uTime * 1.7 + hb * 30.0)));
+    }
+    nightCol += vec3(0.86, 0.90, 1.0) * star * starMask;
+
+    col = mix(col, nightCol, uNight);
+
     // Gentle retro pixel-grain dither
     vec2 pixelCoord = floor(gl_FragCoord.xy * 0.5);
-    float dither = (hash12(pixelCoord) - 0.5) * 0.012;
+    float dither = (hash12(pixelCoord) - 0.5) * mix(0.012, 0.008, uNight);
     col += dither;
 
     gl_FragColor = vec4(col, 1.0);
@@ -453,6 +482,7 @@ const SNOW_FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uHeightMap;
   uniform vec2 uFieldSize;
   uniform float uTime;
+  uniform float uNight;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(234.34, 435.345));
@@ -601,8 +631,14 @@ const SNOW_FRAGMENT_SHADER = /* glsl */ `
     col = mix(col, vec3(0.978, 0.988, 1.0), crumbLight * 0.80);
     col = mix(col, rimShadowColor, crumbMicroShadow * 0.38);
 
-    // 4. Seamless horizon mist dissolve into pale blue-gray sky
-    vec3 horizonMist = vec3(0.863, 0.894, 0.933);
+    // 4. Night grade: blue-purple moonlit snow, preserving all groove light/shadow contrast
+    float lum = dot(col, vec3(0.3, 0.5, 0.2));
+    vec3 nightCol = mix(vec3(0.10, 0.12, 0.30), vec3(0.54, 0.58, 0.86), smoothstep(0.45, 1.02, lum));
+    nightCol += (col - vec3(lum)) * 0.25 + max(lum - 0.95, 0.0) * 3.0;
+    col = mix(col, nightCol, uNight);
+
+    // 5. Seamless horizon mist dissolve into the sky
+    vec3 horizonMist = mix(vec3(0.863, 0.894, 0.933), vec3(0.235, 0.267, 0.455), uNight);
     float mistAmount = smoothstep(22.0, 27.1, -vWorldPos.z);
     col = mix(col, horizonMist, mistAmount * 0.96);
 
@@ -649,6 +685,7 @@ const SNOWFALL_VERTEX_SHADER = /* glsl */ `
 
 const SNOWFALL_FRAGMENT_SHADER = /* glsl */ `
   precision mediump float;
+  uniform float uNight;
   varying float vAlpha;
 
   void main() {
@@ -656,7 +693,25 @@ const SNOWFALL_FRAGMENT_SHADER = /* glsl */ `
     float edge = max(p.x, p.y);
     float mask = 1.0 - smoothstep(0.36, 0.50, edge);
     if (mask <= 0.01) discard;
-    gl_FragColor = vec4(0.975, 0.986, 1.0, mask * vAlpha);
+    vec3 flakeCol = mix(vec3(0.975, 0.986, 1.0), vec3(0.82, 0.86, 1.0), uNight);
+    gl_FragColor = vec4(flakeCol, mask * vAlpha * mix(1.0, 1.12, uNight));
+  }
+`;
+
+const COPY_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+const COPY_FRAGMENT_SHADER = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uSource;
+  varying vec2 vUv;
+  void main() {
+    gl_FragColor = texture2D(uSource, vUv);
   }
 `;
 
@@ -679,7 +734,7 @@ export class SnowEngine {
     this._ndc = new THREE.Vector2();
     this._hitPoint = new THREE.Vector3();
 
-    this.heightRT = new THREE.WebGLRenderTarget(FBO_SIZE, FBO_SIZE, {
+    this._rtOptions = {
       format: THREE.RGBAFormat,
       type: THREE.UnsignedByteType,
       minFilter: THREE.LinearFilter,
@@ -688,7 +743,23 @@ export class SnowEngine {
       wrapT: THREE.ClampToEdgeWrapping,
       depthBuffer: false,
       stencilBuffer: false,
-    });
+    };
+    this.heightRT = new THREE.WebGLRenderTarget(FBO_SIZE, FBO_SIZE, this._rtOptions);
+    this.backupRT = null;
+    this.hasSnapshot = false;
+    this.copyScene = null;
+    this.copyMaterial = null;
+    this.copyMesh = null;
+
+    this.nightAmount = 0;
+    this._dayHemiSky = new THREE.Color(0xffffff);
+    this._nightHemiSky = new THREE.Color(0x8d9be0);
+    this._dayHemiGround = new THREE.Color(0xb8cae0);
+    this._nightHemiGround = new THREE.Color(0x3a4378);
+    this._daySunColor = new THREE.Color(0xffffff);
+    this._nightSunColor = new THREE.Color(0xa6b8ff);
+    this._dayRimColor = new THREE.Color(0xc2d4ea);
+    this._nightRimColor = new THREE.Color(0x5260a8);
 
     this.pendingStamps = [];
     this._setupStampPipeline();
@@ -711,16 +782,16 @@ export class SnowEngine {
     // Soft winter morning lighting for 3D snow sculptures placed on the snowfield
     // Front-upper-left sun keeps cookie-cutter front faces bright gray-white snow
     // while extruded side edges hold soft cool blue-gray shadow faces.
-    const hemi = new THREE.HemisphereLight(0xffffff, 0xb8cae0, 1.55);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0xb8cae0, 1.55);
+    this.scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xffffff, 1.25);
-    sun.position.set(-14, 22, 16);
-    this.scene.add(sun);
+    this.sunLight = new THREE.DirectionalLight(0xffffff, 1.25);
+    this.sunLight.position.set(-14, 22, 16);
+    this.scene.add(this.sunLight);
 
-    const rim = new THREE.DirectionalLight(0xc2d4ea, 0.40);
-    rim.position.set(14, 10, -10);
-    this.scene.add(rim);
+    this.rimLight = new THREE.DirectionalLight(0xc2d4ea, 0.40);
+    this.rimLight.position.set(14, 10, -10);
+    this.scene.add(this.rimLight);
   }
 
   _createStampMaterial(blendMode) {
@@ -803,6 +874,9 @@ export class SnowEngine {
         uResolution: {
           value: new THREE.Vector2(window.innerWidth, window.innerHeight),
         },
+        uNight: { value: 0 },
+        uTime: { value: 0 },
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
       },
       depthTest: false,
       depthWrite: false,
@@ -829,6 +903,7 @@ export class SnowEngine {
         uFieldOrigin: { value: new THREE.Vector2(SNOW_BOUNDS.xMin, SNOW_BOUNDS.zMin) },
         uFieldSize: { value: new THREE.Vector2(SNOW_BOUNDS.width, SNOW_BOUNDS.depth) },
         uTime: { value: 0 },
+        uNight: { value: 0 },
       },
       transparent: true,
       depthWrite: true,
@@ -875,6 +950,7 @@ export class SnowEngine {
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+        uNight: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
@@ -884,6 +960,80 @@ export class SnowEngine {
     this.snowfallPoints.frustumCulled = false;
     this.snowfallPoints.renderOrder = 12;
     this.scene.add(this.snowfallPoints);
+  }
+
+  _ensureCopyPipeline() {
+    if (!this.backupRT) {
+      this.backupRT = new THREE.WebGLRenderTarget(FBO_SIZE, FBO_SIZE, this._rtOptions);
+    }
+    if (!this.copyScene) {
+      this.copyScene = new THREE.Scene();
+      const geo = new THREE.PlaneGeometry(2, 2);
+      this.copyMaterial = new THREE.ShaderMaterial({
+        vertexShader: COPY_VERTEX_SHADER,
+        fragmentShader: COPY_FRAGMENT_SHADER,
+        uniforms: {
+          uSource: { value: null },
+        },
+        depthTest: false,
+        depthWrite: false,
+        blending: THREE.NoBlending,
+      });
+      this.copyMesh = new THREE.Mesh(geo, this.copyMaterial);
+      this.copyMesh.frustumCulled = false;
+      this.copyScene.add(this.copyMesh);
+    }
+  }
+
+  _copyRenderTarget(srcRT, dstRT) {
+    this._ensureCopyPipeline();
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevAutoClear = this.renderer.autoClear;
+
+    this.copyMaterial.uniforms.uSource.value = srcRT.texture;
+    this.renderer.setRenderTarget(dstRT);
+    this.renderer.autoClear = false;
+    this.renderer.render(this.copyScene, this.stampCamera);
+
+    this.renderer.autoClear = prevAutoClear;
+    this.renderer.setRenderTarget(prevTarget);
+  }
+
+  snapshotHeightmap() {
+    this.flushStamps();
+    this._ensureCopyPipeline();
+    this._copyRenderTarget(this.heightRT, this.backupRT);
+    this.hasSnapshot = true;
+  }
+
+  restoreHeightmap() {
+    if (!this.hasSnapshot || !this.backupRT) return false;
+    this.pendingStamps.length = 0;
+    this._copyRenderTarget(this.backupRT, this.heightRT);
+    this.hasSnapshot = false;
+    return true;
+  }
+
+  clearSnapshot() {
+    this.hasSnapshot = false;
+  }
+
+  setNight(value) {
+    const v = THREE.MathUtils.clamp(value, 0, 1);
+    this.nightAmount = v;
+    this.skyMaterial.uniforms.uNight.value = v;
+    this.snowMaterial.uniforms.uNight.value = v;
+    this.snowfallMaterial.uniforms.uNight.value = v;
+
+    this.hemiLight.color.copy(this._dayHemiSky).lerp(this._nightHemiSky, v);
+    this.hemiLight.groundColor.copy(this._dayHemiGround).lerp(this._nightHemiGround, v);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(1.55, 0.72, v);
+
+    this.sunLight.color.copy(this._daySunColor).lerp(this._nightSunColor, v);
+    this.sunLight.intensity = THREE.MathUtils.lerp(1.25, 0.56, v);
+
+    this.rimLight.color.copy(this._dayRimColor).lerp(this._nightRimColor, v);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.40, 0.28, v);
   }
 
   clearSnow() {
@@ -1038,11 +1188,13 @@ export class SnowEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.skyMaterial.uniforms.uResolution.value.set(width, height);
+    this.skyMaterial.uniforms.uPixelRatio.value = pixelRatio;
     this.snowfallMaterial.uniforms.uPixelRatio.value = pixelRatio;
   }
 
   update(elapsedTime) {
     this.flushStamps();
+    this.skyMaterial.uniforms.uTime.value = elapsedTime;
     this.snowMaterial.uniforms.uTime.value = elapsedTime;
     this.snowfallMaterial.uniforms.uTime.value = elapsedTime;
   }
@@ -1053,6 +1205,17 @@ export class SnowEngine {
 
   dispose() {
     this.heightRT.dispose();
+    if (this.backupRT) {
+      this.backupRT.dispose();
+      this.backupRT = null;
+    }
+    if (this.copyMesh) {
+      this.copyMesh.geometry.dispose();
+      this.copyMaterial.dispose();
+      this.copyMesh = null;
+      this.copyMaterial = null;
+      this.copyScene = null;
+    }
     this.stampMesh.geometry.dispose();
     Object.values(this.stampMaterials).forEach((m) => m.dispose());
     this.skyMesh.geometry.dispose();

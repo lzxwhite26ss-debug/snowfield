@@ -1,5 +1,5 @@
 // ============================================================================
-// Snowfield Retro OS Floating Pixel-Art Toolbar (Phase 2: 9 Drawing Tools)
+// Snowfield Retro OS Floating Pixel-Art Toolbar & Dialogs (Phase 3 Complete)
 // ============================================================================
 
 export const DRAWING_TOOLS = [
@@ -14,6 +14,14 @@ export const DRAWING_TOOLS = [
   { id: 'eraser', key: '9', label: '橡皮擦' },
 ];
 
+export const UTILITY_TOOLS = [
+  { id: 'photo', label: '拍照' },
+  { id: 'record', label: '开始录像' },
+  { id: 'sound', label: '关闭声音' },
+  { id: 'daynight', label: '切换为夜晚' },
+  { id: 'newsnow', label: '新雪重置' },
+];
+
 // Original 16x16 code-authored pixel-art sprites with crisp black outlines (#)
 const ICON_PALETTE = {
   '#': '#181D26', // Crisp retro black outline
@@ -21,7 +29,7 @@ const ICON_PALETTE = {
   s: '#F3D7C2',   // Warm hand peach
   d: '#D9B196',   // Hand shade
   c: '#7D96B5',   // Cool slate blue cuff / accent
-  b: '#4E7AC2',   // Vivid retro cobalt blue (mitten cuff / eraser)
+  b: '#4E7AC2',   // Vivid retro cobalt blue (mitten cuff / eraser / undo)
   r: '#D94B4B',   // Cozy mitten crimson red
   h: '#F07575',   // Mitten highlight red
   k: '#B03434',   // Mitten shadow red
@@ -36,6 +44,13 @@ const ICON_PALETTE = {
   v: '#536A85',   // Deeper slate shadow
   o: '#E49047',   // Warm pigeon orange beak & feet
   e: '#E88C9A',   // Retro eraser pink
+  j: '#626D7F',   // Camera body slate
+  a: '#3C4452',   // Camera dark trim / lens ring
+  x: '#E0483E',   // Record red / muted X red
+  y: '#F4C54C',   // Warm sun gold
+  z: '#E89538',   // Sun ray amber
+  u: '#F5E7A8',   // Soft crescent moon yellow
+  i: '#7FB2E6',   // Frost snowflake blue
 };
 
 const PIXEL_ICONS = {
@@ -218,17 +233,199 @@ const PIXEL_ICONS = {
     '................',
     '................',
   ],
+
+  // === Utility Group (5 tools) ===
+
+  // 10. Photo Snapshot (retro compact camera)
+  photo: [
+    '................',
+    '................',
+    '.....######.....',
+    '....#wjjjjj#....',
+    '.##############.',
+    '#wwjjjjjjjjjwwj#',
+    '#jjjj######jjjj#',
+    '#jjj#aallaa#jjj#',
+    '#jjj#alwwla#jjj#',
+    '#jjj#albbba#jjj#',
+    '#jjj#aabbaa#jjj#',
+    '#jjjj######jjjj#',
+    '#aaaaaaaaaaaaaa#',
+    '.##############.',
+    '................',
+    '................',
+  ],
+
+  // 11a. Record idle (crisp red circle)
+  record: [
+    '................',
+    '................',
+    '.....######.....',
+    '...##hxxxxk##...',
+    '..#hhxxxxxxxk#..',
+    '..#hwwxxxxxxk#..',
+    '.#hwwxxxxxxxxk#.',
+    '.#hxxxxxxxxxxk#.',
+    '.#xxxxxxxxxxxk#.',
+    '.#xxxxxxxxxxxk#.',
+    '..#xxxxxxxxkk#..',
+    '..#kxxxxxxkkk#..',
+    '...##kkkkkk##...',
+    '.....######.....',
+    '................',
+    '................',
+  ],
+
+  // 11b. Record active (crisp red stop square)
+  recordStop: [
+    '................',
+    '................',
+    '................',
+    '...##########...',
+    '...#hxxxxxxk#...',
+    '...#hxxxxxxk#...',
+    '...#xxxxxxxx#...',
+    '...#xxxxxxxx#...',
+    '...#xxxxxxxx#...',
+    '...#xxxxxxxx#...',
+    '...#xxxxxxxk#...',
+    '...#xkkkkkkk#...',
+    '...##########...',
+    '................',
+    '................',
+    '................',
+  ],
+
+  // 12a. Sound ON (retro speaker + sound waves)
+  soundOn: [
+    '................',
+    '................',
+    '......##........',
+    '.....#w#...##...',
+    '....#wl#.#..##..',
+    '.####ll#..#..#..',
+    '#wlllgl#..#..#..',
+    '#llllgl#..#..#..',
+    '#llllgl#..#..#..',
+    '#gggvgv#..#..#..',
+    '.####gv#..#..#..',
+    '....#gv#.#..##..',
+    '.....#v#...##...',
+    '......##........',
+    '................',
+    '................',
+  ],
+
+  // 12b. Sound OFF (speaker + crisp red X)
+  soundOff: [
+    '................',
+    '................',
+    '......##........',
+    '.....#w#........',
+    '....#wl#.#...#..',
+    '.####ll##x#.#x#.',
+    '#wlllgl#.#x#x#..',
+    '#llllgl#..#x#...',
+    '#llllgl#..#x#...',
+    '#gggvgv#.#x#x#..',
+    '.####gv##x#.#x#.',
+    '....#gv#.#...#..',
+    '.....#v#........',
+    '......##........',
+    '................',
+    '................',
+  ],
+
+  // 13a. Daytime (golden pixel sun)
+  sun: [
+    '.......##.......',
+    '..##...##...##..',
+    '..#z#......#z#..',
+    '...##.####.##...',
+    '.....#wyyy#.....',
+    '....#wyyyyz#....',
+    '...#yyyyyyyz#...',
+    '##.#yyyyyyyz#.##',
+    '##.#yyyyyyyz#.##',
+    '...#yyzzzzzz#...',
+    '....#zzzzzz#....',
+    '.....#zzzz#.....',
+    '...##.####.##...',
+    '..#z#......#z#..',
+    '..##...##...##..',
+    '.......##.......',
+  ],
+
+  // 13b. Nighttime (crescent moon + pixel star)
+  moon: [
+    '................',
+    '.....#####......',
+    '...##wuuuu#.....',
+    '..#wuuu###..#...',
+    '.#wuuu#....#w#..',
+    '.#uuuu#.....#...',
+    '.#uuuu#.........',
+    '.#uuuu#.........',
+    '.#uuuu#.........',
+    '.#uuuu#....##...',
+    '.#uuuu#...#uu#..',
+    '..#uuuu###uuu#..',
+    '...#uuuuuuuu#...',
+    '....##uuuu##....',
+    '......####......',
+    '................',
+  ],
+
+  // 14. New Snow Reset (crisp icy snowflake)
+  newSnow: [
+    '.......##.......',
+    '......#ii#......',
+    '..##..#wi#..##..',
+    '.#ii#.#ii#.#ii#.',
+    '..#ii##ii##ii#..',
+    '...#ii#ww#ii#...',
+    '.###i#wwww#i###.',
+    '#iiiiwwwwwwiiii#',
+    '#iiiiwwwwwwiiii#',
+    '.###i#wwww#i###.',
+    '...#ii#ww#ii#...',
+    '..#ii##ii##ii#..',
+    '.#ii#.#ii#.#ii#.',
+    '..##..#ii#..##..',
+    '......#ii#......',
+    '.......##.......',
+  ],
+
+  // 15. Undo curved arrow (for top-center Undo button)
+  undo: [
+    '................',
+    '................',
+    '.....##.........',
+    '....#b#.........',
+    '...#bb#####.....',
+    '..#bbbbbbbb##...',
+    '.#bbbbbbbbbbb#..',
+    '..#bb#####bbbb#.',
+    '...#b#....#bbb#.',
+    '....##.....#bb#.',
+    '...........#bb#.',
+    '..........#bbb#.',
+    '.........#bbb#..',
+    '.........####...',
+    '................',
+    '................',
+  ],
 };
 
-function createPixelSvg(grid) {
+function createPixelSvg(grid, size = 28, className = 'tool-pixel-icon') {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('width', '28');
-  svg.setAttribute('height', '28');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
   svg.setAttribute('shape-rendering', 'crispEdges');
   svg.setAttribute('aria-hidden', 'true');
-  svg.classList.add('tool-pixel-icon');
+  svg.classList.add(className);
 
   for (let y = 0; y < grid.length; y++) {
     const row = grid[y];
@@ -283,6 +480,32 @@ function createBlueScrollTriangleSvg() {
   return svg;
 }
 
+function formatTimestampFilename(prefix, ext) {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  return `${prefix}-${stamp}.${ext}`;
+}
+
+function triggerBlobDownload(url, filename) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+function stopPropagationAll(el) {
+  const stop = (e) => e.stopPropagation();
+  el.addEventListener('pointerdown', stop);
+  el.addEventListener('pointermove', stop);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('touchstart', stop, { passive: true });
+  el.addEventListener('touchmove', stop, { passive: true });
+}
+
 export class SnowUI {
   constructor(callbacks = {}) {
     this.callbacks = callbacks;
@@ -290,14 +513,25 @@ export class SnowUI {
     this.activeDialog = null;
     this.visible = true;
 
+    this.mountParent = null;
     this.rootEl = null;
     this.scrollEl = null;
     this.scrollHintBtn = null;
+    this.undoBtn = null;
+    this.dialogBackdropEl = null;
+    this._activeObjectUrl = null;
+
     this.toolButtons = new Map();
+    this.utilityButtons = new Map();
+
+    this.isRecording = false;
+    this.soundEnabled = true;
+    this.isNight = false;
   }
 
   init(mountParent = document.getElementById('app')) {
     if (!mountParent || this.rootEl) return;
+    this.mountParent = mountParent;
 
     const dock = document.createElement('nav');
     dock.id = 'snowfield-toolbar';
@@ -327,8 +561,7 @@ export class SnowUI {
         btn.classList.add('is-active');
       }
 
-      const iconSvg = createPixelSvg(PIXEL_ICONS[tool.id]);
-      btn.appendChild(iconSvg);
+      btn.appendChild(createPixelSvg(PIXEL_ICONS[tool.id]));
 
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -339,15 +572,40 @@ export class SnowUI {
       drawGroup.appendChild(btn);
     }
 
-    // === Right Group: 5 Reserved Utility Placeholders (Phase 3) ===
+    // === Right Group: 5 Utility Tools ===
     const utilityGroup = document.createElement('div');
     utilityGroup.className = 'toolbar-group toolbar-group-utility';
-    utilityGroup.setAttribute('aria-hidden', 'true');
-    for (let i = 1; i <= 5; i++) {
-      const slot = document.createElement('span');
-      slot.className = 'tool-slot-placeholder';
-      slot.dataset.utilitySlot = String(i);
-      utilityGroup.appendChild(slot);
+    utilityGroup.setAttribute('role', 'group');
+    utilityGroup.setAttribute('aria-label', '功能工具');
+
+    const initialIcons = {
+      photo: PIXEL_ICONS.photo,
+      record: PIXEL_ICONS.record,
+      sound: PIXEL_ICONS.soundOn,
+      daynight: PIXEL_ICONS.sun,
+      newsnow: PIXEL_ICONS.newSnow,
+    };
+
+    for (const util of UTILITY_TOOLS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = `tool-btn-${util.id}`;
+      btn.className = 'tool-btn tool-btn-utility';
+      btn.dataset.utilityId = util.id;
+      btn.setAttribute('aria-label', util.label);
+      if (util.id === 'record' || util.id === 'sound' || util.id === 'daynight') {
+        btn.setAttribute('aria-pressed', util.id === 'sound' ? 'true' : 'false');
+      }
+
+      btn.appendChild(createPixelSvg(initialIcons[util.id]));
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._handleUtilityClick(util.id);
+      });
+
+      this.utilityButtons.set(util.id, btn);
+      utilityGroup.appendChild(btn);
     }
 
     scroller.appendChild(drawGroup);
@@ -367,20 +625,33 @@ export class SnowUI {
 
     dock.appendChild(scroller);
     dock.appendChild(scrollHint);
+    stopPropagationAll(dock);
 
-    // Prevent clicks/touches on toolbar from carving snow underneath
-    const blockCanvas = (e) => e.stopPropagation();
-    dock.addEventListener('pointerdown', blockCanvas);
-    dock.addEventListener('pointermove', blockCanvas);
-    dock.addEventListener('pointerup', blockCanvas);
-    dock.addEventListener('touchstart', blockCanvas, { passive: true });
-    dock.addEventListener('touchmove', blockCanvas, { passive: true });
+    // === Top-Center Pixel Undo Button (shown only after New Snow reset) ===
+    const undoBtn = document.createElement('button');
+    undoBtn.type = 'button';
+    undoBtn.id = 'snowfield-undo-btn';
+    undoBtn.className = 'snowfield-undo-btn';
+    undoBtn.setAttribute('aria-label', '撤销清空');
+    undoBtn.appendChild(createPixelSvg(PIXEL_ICONS.undo, 16, 'undo-pixel-icon'));
+    const undoText = document.createElement('span');
+    undoText.textContent = 'UNDO';
+    undoBtn.appendChild(undoText);
+    undoBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (typeof this.callbacks.onUndo === 'function') {
+        this.callbacks.onUndo();
+      }
+    });
+    stopPropagationAll(undoBtn);
 
     mountParent.appendChild(dock);
+    mountParent.appendChild(undoBtn);
 
     this.rootEl = dock;
     this.scrollEl = scroller;
     this.scrollHintBtn = scrollHint;
+    this.undoBtn = undoBtn;
 
     this._updateScrollHint = () => {
       if (!this.scrollEl || !this.scrollHintBtn) return;
@@ -389,7 +660,14 @@ export class SnowUI {
       this.scrollHintBtn.classList.toggle('is-visible', hasMoreRight);
     };
 
+    // Keyboard shortcuts: Escape closes dialog; 1-9 switch drawing tools (strictly NO Ctrl+Z!)
     this._onKeyDown = (e) => {
+      if (e.key === 'Escape' && this.isDialogOpen()) {
+        e.preventDefault();
+        this.closeDialog();
+        return;
+      }
+      if (this.isDialogOpen()) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -404,8 +682,230 @@ export class SnowUI {
     window.addEventListener('resize', this._updateScrollHint);
     window.addEventListener('keydown', this._onKeyDown);
 
-    // Initial check after layout paints
     requestAnimationFrame(this._updateScrollHint);
+  }
+
+  _handleUtilityClick(id) {
+    if (id === 'photo' && typeof this.callbacks.onPhoto === 'function') {
+      this.callbacks.onPhoto();
+    } else if (id === 'record' && typeof this.callbacks.onRecordToggle === 'function') {
+      this.callbacks.onRecordToggle();
+    } else if (id === 'sound' && typeof this.callbacks.onSoundToggle === 'function') {
+      this.callbacks.onSoundToggle();
+    } else if (id === 'daynight' && typeof this.callbacks.onDayNightToggle === 'function') {
+      this.callbacks.onDayNightToggle();
+    } else if (id === 'newsnow' && typeof this.callbacks.onReset === 'function') {
+      this.callbacks.onReset();
+    }
+  }
+
+  _setButtonIcon(btn, grid) {
+    if (!btn) return;
+    btn.replaceChildren(createPixelSvg(grid));
+  }
+
+  setRecording(recording) {
+    this.isRecording = Boolean(recording);
+    const btn = this.utilityButtons.get('record');
+    if (!btn) return;
+    btn.classList.toggle('is-recording', this.isRecording);
+    btn.setAttribute('aria-pressed', this.isRecording ? 'true' : 'false');
+    btn.setAttribute('aria-label', this.isRecording ? '停止录像' : '开始录像');
+    this._setButtonIcon(btn, this.isRecording ? PIXEL_ICONS.recordStop : PIXEL_ICONS.record);
+  }
+
+  setSoundEnabled(enabled) {
+    this.soundEnabled = Boolean(enabled);
+    const btn = this.utilityButtons.get('sound');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', this.soundEnabled ? 'true' : 'false');
+    btn.setAttribute('aria-label', this.soundEnabled ? '关闭声音' : '开启声音');
+    this._setButtonIcon(btn, this.soundEnabled ? PIXEL_ICONS.soundOn : PIXEL_ICONS.soundOff);
+  }
+
+  setNight(isNight) {
+    this.isNight = Boolean(isNight);
+    const btn = this.utilityButtons.get('daynight');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', this.isNight ? 'true' : 'false');
+    btn.setAttribute('aria-label', this.isNight ? '切换为白天' : '切换为夜晚');
+    this._setButtonIcon(btn, this.isNight ? PIXEL_ICONS.moon : PIXEL_ICONS.sun);
+  }
+
+  showUndo(visible) {
+    if (!this.undoBtn) return;
+    this.undoBtn.classList.toggle('is-visible', Boolean(visible));
+  }
+
+  isDialogOpen() {
+    return Boolean(this.dialogBackdropEl);
+  }
+
+  _createRetroWindow(titleText) {
+    this.closeDialog();
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'snowfield-dialog-backdrop';
+    backdrop.className = 'retro-dialog-backdrop';
+    backdrop.setAttribute('role', 'dialog');
+    backdrop.setAttribute('aria-modal', 'true');
+    backdrop.setAttribute('aria-label', titleText);
+    stopPropagationAll(backdrop);
+
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) {
+        this.closeDialog();
+      }
+    });
+
+    const win = document.createElement('div');
+    win.className = 'retro-dialog';
+
+    const titlebar = document.createElement('div');
+    titlebar.className = 'retro-dialog-titlebar';
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'retro-dialog-title';
+    titleSpan.textContent = titleText;
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.id = 'retro-dialog-close';
+    closeBtn.className = 'retro-dialog-close';
+    closeBtn.setAttribute('aria-label', '关闭窗口');
+    closeBtn.textContent = 'X';
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closeDialog();
+    });
+
+    titlebar.appendChild(titleSpan);
+    titlebar.appendChild(closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'retro-dialog-body';
+
+    win.appendChild(titlebar);
+    win.appendChild(body);
+    backdrop.appendChild(win);
+
+    (this.mountParent || document.body).appendChild(backdrop);
+    this.dialogBackdropEl = backdrop;
+
+    return { backdrop, win, body, closeBtn };
+  }
+
+  openPhotoDialog(blob) {
+    const filename = formatTimestampFilename('snowfield', 'png');
+    const url = URL.createObjectURL(blob);
+    const { body, closeBtn } = this._createRetroWindow('SNAPSHOT.PNG');
+    this._activeObjectUrl = url;
+    this.activeDialog = { id: 'photo', filename };
+
+    const frame = document.createElement('div');
+    frame.className = 'retro-media-frame';
+
+    const img = document.createElement('img');
+    img.className = 'retro-photo-preview';
+    img.src = url;
+    img.alt = '雪原快照预览';
+    frame.appendChild(img);
+
+    const actions = document.createElement('div');
+    actions.className = 'retro-dialog-actions';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.id = 'retro-dialog-save';
+    saveBtn.className = 'retro-btn';
+    saveBtn.textContent = 'Save';
+    saveBtn.setAttribute('aria-label', '保存照片');
+    saveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerBlobDownload(url, filename);
+    });
+
+    actions.appendChild(saveBtn);
+    body.appendChild(frame);
+    body.appendChild(actions);
+
+    requestAnimationFrame(() => saveBtn.focus());
+    return closeBtn;
+  }
+
+  openVideoDialog(blob, mimeType = 'video/webm') {
+    const isMp4 = typeof mimeType === 'string' && mimeType.includes('mp4');
+    const ext = isMp4 ? 'mp4' : 'webm';
+    const titleText = isMp4 ? 'RECORDING.MP4' : 'RECORDING.WEBM';
+    const filename = formatTimestampFilename('snowfield', ext);
+    const url = URL.createObjectURL(blob);
+
+    const { body } = this._createRetroWindow(titleText);
+    this._activeObjectUrl = url;
+    this.activeDialog = { id: 'video', filename };
+
+    const frame = document.createElement('div');
+    frame.className = 'retro-media-frame';
+
+    const video = document.createElement('video');
+    video.className = 'retro-video-preview';
+    video.src = url;
+    video.autoplay = true;
+    video.loop = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.controls = true;
+    video.setAttribute('aria-label', '雪原录像预览');
+    frame.appendChild(video);
+
+    const actions = document.createElement('div');
+    actions.className = 'retro-dialog-actions';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.id = 'retro-dialog-save';
+    saveBtn.className = 'retro-btn';
+    saveBtn.textContent = 'Save';
+    saveBtn.setAttribute('aria-label', '保存录像');
+    saveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerBlobDownload(url, filename);
+    });
+
+    actions.appendChild(saveBtn);
+    body.appendChild(frame);
+    body.appendChild(actions);
+
+    video.play().catch(() => {});
+    requestAnimationFrame(() => saveBtn.focus());
+  }
+
+  openMessageDialog(titleText, messageText) {
+    const { body, closeBtn } = this._createRetroWindow(titleText);
+    this.activeDialog = { id: 'message', titleText };
+
+    const msg = document.createElement('p');
+    msg.className = 'retro-message-text';
+    msg.textContent = messageText;
+
+    const actions = document.createElement('div');
+    actions.className = 'retro-dialog-actions';
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'retro-btn';
+    okBtn.textContent = 'OK';
+    okBtn.setAttribute('aria-label', '确定');
+    okBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closeDialog();
+    });
+
+    actions.appendChild(okBtn);
+    body.appendChild(msg);
+    body.appendChild(actions);
+
+    requestAnimationFrame(() => closeBtn.focus());
   }
 
   setActiveTool(toolId) {
@@ -428,10 +928,32 @@ export class SnowUI {
   }
 
   openDialog(dialogId, options = {}) {
-    this.activeDialog = { id: dialogId, options };
+    if (dialogId === 'photo' && options.blob) {
+      this.openPhotoDialog(options.blob);
+    } else if (dialogId === 'video' && options.blob) {
+      this.openVideoDialog(options.blob, options.mimeType);
+    } else {
+      this.openMessageDialog(options.title || 'NOTICE', options.message || '');
+    }
   }
 
   closeDialog() {
+    if (this.dialogBackdropEl) {
+      const video = this.dialogBackdropEl.querySelector('video');
+      if (video) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      }
+      if (this.dialogBackdropEl.parentNode) {
+        this.dialogBackdropEl.parentNode.removeChild(this.dialogBackdropEl);
+      }
+      this.dialogBackdropEl = null;
+    }
+    if (this._activeObjectUrl) {
+      URL.revokeObjectURL(this._activeObjectUrl);
+      this._activeObjectUrl = null;
+    }
     this.activeDialog = null;
   }
 
@@ -443,6 +965,7 @@ export class SnowUI {
   }
 
   dispose() {
+    this.closeDialog();
     if (this.scrollEl && this._updateScrollHint) {
       this.scrollEl.removeEventListener('scroll', this._updateScrollHint);
     }
@@ -455,10 +978,15 @@ export class SnowUI {
     if (this.rootEl && this.rootEl.parentNode) {
       this.rootEl.parentNode.removeChild(this.rootEl);
     }
+    if (this.undoBtn && this.undoBtn.parentNode) {
+      this.undoBtn.parentNode.removeChild(this.undoBtn);
+    }
     this.toolButtons.clear();
+    this.utilityButtons.clear();
     this.rootEl = null;
     this.scrollEl = null;
     this.scrollHintBtn = null;
+    this.undoBtn = null;
     this.activeDialog = null;
   }
 }
